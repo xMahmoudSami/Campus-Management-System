@@ -1,0 +1,14 @@
+*.class
+*.jar
+out/
+bin/
+target/
+
+db.properties
+.env
+
+.vscode/
+
+.DS_Store
+Thumbs.db
+*.log
