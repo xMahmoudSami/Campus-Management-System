@@ -1,0 +1,42 @@
+.root { -fx-font-family: "Segoe UI", "Arial"; -fx-font-size: 13px; -fx-text-fill: #24352f; }
+.app-shell, .login-screen { -fx-background-color: #f4f7f3; }
+.sidebar { -fx-background-color: #24483f; }
+.brand { -fx-font-size: 22px; -fx-font-weight: 800; -fx-text-fill: #ffffff; -fx-letter-spacing: 2px; }
+.brand-sub, .sidebar-label { -fx-text-fill: #b9cec0; -fx-font-size: 10px; -fx-font-weight: 700; -fx-letter-spacing: 1.4px; }
+.sidebar-label { -fx-padding: 15 0 5 8; }
+.nav-button { -fx-background-color: transparent; -fx-text-fill: #e2eee6; -fx-alignment: center-left; -fx-padding: 11 13; -fx-background-radius: 9; -fx-cursor: hand; }
+.nav-button:hover { -fx-background-color: #356054; }
+.topbar { -fx-background-color: #ffffff; -fx-border-color: transparent transparent #e5ebe5 transparent; }
+.top-title { -fx-font-size: 17px; -fx-font-weight: 700; -fx-text-fill: #24352f; }
+.page-title { -fx-font-size: 25px; -fx-font-weight: 700; -fx-text-fill: #24483f; }
+.muted { -fx-text-fill: #77877d; }
+.primary-button { -fx-background-color: #356d5c; -fx-text-fill: white; -fx-font-weight: 700; -fx-padding: 10 18; -fx-background-radius: 9; -fx-cursor: hand; }
+.primary-button:hover { -fx-background-color: #285849; }
+.quiet-button { -fx-background-color: #e8eee8; -fx-text-fill: #315a4b; -fx-font-weight: 600; -fx-padding: 10 16; -fx-background-radius: 9; -fx-cursor: hand; }
+.quiet-button:hover { -fx-background-color: #dce8de; }
+.avatar { -fx-background-color: #dce8de; -fx-background-radius: 100; -fx-min-width: 36; -fx-min-height: 36; -fx-alignment: center; -fx-text-fill: #24483f; -fx-font-weight: 800; }
+.identity { -fx-text-fill: #edf5ef; -fx-font-weight: 600; }
+.tab-pane > .tab-header-area > .tab-header-background { -fx-background-color: transparent; }
+.tab-pane .tab { -fx-background-color: transparent; -fx-padding: 8 14; }
+.tab-pane .tab:selected { -fx-background-color: #dce8de; -fx-background-radius: 9 9 0 0; }
+.tab-pane .tab-label { -fx-text-fill: #35574a; -fx-font-weight: 600; }
+.table-view { -fx-background-color: white; -fx-background-radius: 12; -fx-border-color: #e4ebe4; -fx-border-radius: 12; -fx-padding: 4; }
+.table-view .column-header-background { -fx-background-color: #edf3ed; -fx-background-radius: 9 9 0 0; }
+.table-view .column-header, .table-view .filler { -fx-background-color: transparent; -fx-size: 39px; }
+.table-view .column-header .label { -fx-text-fill: #537163; -fx-font-weight: 700; -fx-alignment: center-left; }
+.table-row-cell { -fx-background-color: white; -fx-border-color: transparent transparent #eff2ef transparent; -fx-cell-size: 40px; }
+.table-row-cell:filled:hover { -fx-background-color: #f4f8f4; }
+.table-row-cell:filled:selected { -fx-background-color: #dcebe1; -fx-text-background-color: #24483f; }
+.text-field, .password-field, .combo-box { -fx-background-color: white; -fx-border-color: #dbe4dc; -fx-border-radius: 8; -fx-background-radius: 8; -fx-padding: 10 12; }
+.text-field:focused, .password-field:focused { -fx-border-color: #6d9a83; }
+.metric-card { -fx-background-color: white; -fx-background-radius: 12; -fx-border-color: #e4ebe4; -fx-border-radius: 12; }
+.metric-number { -fx-font-size: 29px; -fx-font-weight: 700; -fx-text-fill: #285849; }
+.eyebrow { -fx-font-size: 10px; -fx-font-weight: 800; -fx-text-fill: #6d8b78; -fx-letter-spacing: 1.5px; }
+.login-aside { -fx-background-color: linear-gradient(to bottom right, #24483f, #3e7060); }
+.brand-mark { -fx-text-fill: #d8e8dc; -fx-font-size: 11px; -fx-font-weight: 800; -fx-letter-spacing: 1.6px; }
+.login-headline { -fx-text-fill: white; -fx-font-size: 38px; -fx-font-weight: 700; }
+.login-subtitle { -fx-text-fill: #d3e4d8; -fx-font-size: 15px; }
+.login-aside > .label:last-child { -fx-text-fill: #b8d0bf; -fx-font-size: 10px; -fx-font-weight: 700; -fx-letter-spacing: 1.3px; }
+.login-form { -fx-background-color: #ffffff; -fx-alignment: center-left; }
+.screen-title { -fx-font-size: 28px; -fx-font-weight: 700; -fx-text-fill: #24483f; }
+.form-error { -fx-text-fill: #a34b45; -fx-wrap-text: true; }

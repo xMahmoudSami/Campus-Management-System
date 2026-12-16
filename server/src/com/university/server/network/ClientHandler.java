@@ -1,0 +1,24 @@
+package com.university.server.network;
+import com.university.server.service.*;import com.university.shared.protocol.*;import java.io.*;import java.net.*;import java.sql.*;import java.util.*;
+public class ClientHandler implements Runnable {
+ private final Socket socket;private final AuthService auth;private final CourseService courses=new CourseService();private final EnrollmentService enrollments=new EnrollmentService();private final AdminService admin=new AdminService();private String activeToken;
+ public ClientHandler(Socket s,AuthService a){socket=s;auth=a;}
+ public void run(){try(socket;DataInputStream in=new DataInputStream(new BufferedInputStream(socket.getInputStream()));DataOutputStream out=new DataOutputStream(new BufferedOutputStream(socket.getOutputStream()))){while(true){Request req=ProtocolCodec.read(in,Request.class);try{ProtocolCodec.write(out,dispatch(req));}catch(Exception e){ProtocolCodec.write(out,Response.error(message(e)));}}}catch(EOFException ignored){}catch(IOException e){System.err.println("Client disconnected: "+e.getMessage());}finally{if(activeToken!=null)auth.logout(activeToken);}}
+ private Response dispatch(Request r)throws Exception{Map<String,Object> p=r.payload();if(r.action()==ActionType.LOGIN){Map<String,Object> data=auth.login(str(p,"username"),str(p,"password"));if(activeToken!=null)auth.logout(activeToken);activeToken=String.valueOf(data.get("token"));return Response.ok("Signed in",data);}if(r.action()==ActionType.LOGOUT){auth.logout(r.token());if(Objects.equals(activeToken,r.token()))activeToken=null;return Response.ok("Signed out",null);}Map<String,Object> u=auth.session(r.token());if(u==null)throw new SQLException("Session expired. Please sign in again.");String role=String.valueOf(u.get("role"));int uid=num(u,"user_id",0);if(r.userId()!=0&&r.userId()!=uid)throw new SQLException("Session user mismatch");Object data=null;String msg="Request completed";
+ switch(r.action()){
+ case GET_COURSES -> {data=courses.courses(str(p,"keyword"),str(p,"dept"));}
+ case GET_PROFILE -> {require(role,"STUDENT");data=new com.university.server.dao.UserDAO().profile(uid);}
+ case UPDATE_PROFILE -> {require(role,"STUDENT");new com.university.server.dao.UserDAO().updateProfile(uid,str(p,"fullName"),str(p,"email"),str(p,"department"),num(p,"academicYear",1));msg="Profile updated";}
+ case REGISTER_COURSE -> {require(role,"STUDENT");enrollments.register(num(u,"student_id",0),num(p,"courseId",0));msg="Course registered";}
+ case DROP_COURSE -> {require(role,"STUDENT");enrollments.drop(num(u,"student_id",0),num(p,"courseId",0));msg="Course dropped";}
+ case VIEW_GRADES -> {require(role,"STUDENT");data=enrollments.grades(num(u,"student_id",0));}
+ case GET_ASSIGNED_COURSES -> {require(role,"INSTRUCTOR");data=courses.assigned(num(u,"instructor_id",0));}
+ case GET_CLASS_LIST -> {require(role,"INSTRUCTOR");int course=num(p,"courseId",0);if(courses.assigned(num(u,"instructor_id",0)).stream().noneMatch(x->num(x,"course_id",0)==course))throw new SQLException("That course is not assigned to you");data=courses.classList(course);}
+ case UPDATE_GRADE -> {require(role,"INSTRUCTOR");int enrollment=num(p,"enrollmentId",0);boolean allowed=false;for(var c:courses.assigned(num(u,"instructor_id",0)))for(var row:courses.classList(num(c,"course_id",0)))if(num(row,"enrollment_id",0)==enrollment)allowed=true;if(!allowed)throw new SQLException("That enrollment is not in one of your courses");courses.grade(enrollment,str(p,"grade"),str(p,"remarks"));msg="Grade saved";}
+ case MANAGE_USER -> {require(role,"ADMIN");String op=str(p,"operation").toUpperCase(Locale.ROOT);if(op.equals("LIST_USERS"))data=admin.users();else if(op.equals("INSTRUCTORS"))data=admin.instructors();else{admin.user(op,p);msg="User saved";}}
+ case ADD_COURSE,UPDATE_COURSE,DELETE_COURSE -> {require(role,"ADMIN");admin.course(r.action()==ActionType.ADD_COURSE?"ADD":r.action()==ActionType.UPDATE_COURSE?"UPDATE":"DELETE",p);msg="Course saved";}
+ case GET_REPORTS -> {require(role,"ADMIN");data=admin.reports();}
+ default -> throw new SQLException("Unsupported operation: "+r.action());}
+ return Response.ok(msg,data);}
+ private static void require(String actual,String expected)throws SQLException{if(!actual.equals(expected))throw new SQLException("This action is not permitted for your role");}private static String str(Map<String,Object> m,String k){return Objects.toString(m.get(k),"").trim();}private static int num(Map<String,Object> m,String k,int d){Object x=m.get(k);return x==null?d:Integer.parseInt(x.toString());}private static String message(Exception e){return e.getMessage()==null?"Request failed":e.getMessage();}
+}
