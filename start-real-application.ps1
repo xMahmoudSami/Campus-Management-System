@@ -1,5 +1,21 @@
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
+$javaExe = $null
+if ($env:JAVA_HOME) {
+    $javaHomeCandidate = Join-Path $env:JAVA_HOME 'bin\java.exe'
+    if (Test-Path -LiteralPath $javaHomeCandidate -PathType Leaf) { $javaExe = (Resolve-Path -LiteralPath $javaHomeCandidate).Path }
+}
+if (-not $javaExe) {
+    $javaCommand = Get-Command java.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($javaCommand) { $javaExe = $javaCommand.Source }
+}
+if (-not $javaExe) { throw 'Java was not found. Set JAVA_HOME or add java.exe to PATH.' }
+& $javaExe -version
+if ($LASTEXITCODE -ne 0) { throw "Java could not be started from '$javaExe'." }
+$env:JAVA_HOME = Split-Path -Parent (Split-Path -Parent $javaExe)
+$javaBin = Split-Path -Parent $javaExe
+if (($env:PATH -split ';') -notcontains $javaBin) { $env:PATH = $javaBin + ';' + $env:PATH }
+Write-Host "Using Java: `"$javaExe`""
 $mysql = 'C:\Program Files\MySQL\MySQL Server 8.4\bin\mysql.exe'
 $mysqld = 'C:\Program Files\MySQL\MySQL Server 8.4\bin\mysqld.exe'
 $mysqlBase = 'C:\Program Files\MySQL\MySQL Server 8.4'

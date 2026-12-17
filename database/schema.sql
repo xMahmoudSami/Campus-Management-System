@@ -30,6 +30,7 @@ CREATE TABLE Courses (
     course_id     INT AUTO_INCREMENT PRIMARY KEY,
     course_name   VARCHAR(150) NOT NULL,
     description   TEXT,
+    schedule      VARCHAR(255),
     capacity      INT NOT NULL CHECK (capacity > 0),
     instructor_id INT,
     CONSTRAINT fk_courses_instructor FOREIGN KEY (instructor_id) REFERENCES Instructors(instructor_id) ON DELETE SET NULL

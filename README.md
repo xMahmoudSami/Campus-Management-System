@@ -143,7 +143,7 @@ The server uses **JDBC** with `PreparedStatement` for all queries. The relationa
 | **`Users`** | `user_id` (PK), `username` (UNIQUE), `password_hash`, `full_name`, `email` (UNIQUE), `role` | Authentication & role (`STUDENT`, `INSTRUCTOR`, `ADMIN`) | 
 | **`Students`** | `student_id` (PK), `user_id` (FK → `Users`), `department`, `academic_year` | Student-specific academic profile | 
 | **`Instructors`** | `instructor_id` (PK), `user_id` (FK → `Users`), `department` | Instructor-specific profile | 
-| **`Courses`** | `course_id` (PK), `course_name`, `description`, `capacity`, `instructor_id` (FK → `Instructors`) | Course metadata, assigned instructor, and seat cap (`capacity > 0`) | 
+| **`Courses`** | `course_id` (PK), `course_name`, `description`, `schedule`, `capacity`, `instructor_id` (FK → `Instructors`) | Course metadata, schedule, assigned instructor, and seat cap (`capacity > 0`) |
 | **`Enrollments`** | `enrollment_id` (PK), `student_id` (FK → `Students`), `course_id` (FK → `Courses`), `enrollment_date`, `status` | Active/dropped enrollments; `UNIQUE(student_id, course_id)` prevents duplicates | 
 | **`Grades`** | `grade_id` (PK), `enrollment_id` (FK → `Enrollments`), `grade`, `remarks` | Academic results tied to a student's course enrollment | 
 
@@ -174,7 +174,7 @@ Client and server communicate over TCP sockets using `DataInputStream` and `Data
 | `LOGIN` | All | `username`, `password` | Validates credentials; returns user profile & role | 
 | `LOGOUT` | All | `user_id` | Closes active session cleanly | 
 | `GET_PROFILE` / `UPDATE_PROFILE` | Student | `user_id`, editable fields | Reads or updates permitted profile fields | 
-| `GET_COURSES` | All | Optional filter (`keyword`, `dept`) | Returns course list with instructor & remaining seats | 
+| `GET_COURSES` | All | Optional filter (`keyword`, `dept`) | Returns course list with schedule, instructor & remaining seats |
 | `REGISTER_COURSE` | Student | `student_id`, `course_id` | Checks duplicates & capacity atomically; enrolls student | 
 | `DROP_COURSE` | Student | `student_id`, `course_id` | Updates/removes enrollment and frees seat | 
 | `VIEW_GRADES` | Student | `student_id` | Returns enrolled courses, grades, and remarks | 
@@ -182,7 +182,7 @@ Client and server communicate over TCP sockets using `DataInputStream` and `Data
 | `GET_CLASS_LIST` | Instructor | `course_id` | Returns enrolled students for a course | 
 | `UPDATE_GRADE` | Instructor | `enrollment_id`, `grade`, `remarks` | Inserts or updates grade record inside a transaction | 
 | `MANAGE_USER` | Admin | `ADD/EDIT/DELETE`, user fields | Creates, updates, or deletes student/instructor accounts | 
-| `ADD_COURSE` / `UPDATE_COURSE` / `DELETE_COURSE` | Admin | Course fields, `instructor_id`, `capacity` | Manages courses, capacity, and instructor assignments | 
+| `ADD_COURSE` / `UPDATE_COURSE` / `DELETE_COURSE` | Admin | Course fields, `schedule`, `instructor_id`, `capacity` | Manages courses, schedule, capacity, and instructor assignments; capacity cannot be reduced below active enrollment |
 | `GET_REPORTS` | Admin | Report type | Returns enrollment counts and course summaries | 
 
 ## 🧵 Multithreading & Synchronization Strategy
