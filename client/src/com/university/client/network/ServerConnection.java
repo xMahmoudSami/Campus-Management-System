@@ -45,14 +45,23 @@ public class ServerConnection implements AutoCloseable {
             throw new IOException(r.message());
         }
         if (action == ActionType.LOGIN) {
-            @SuppressWarnings("unchecked")
-            Map<String, Object> data = (Map<String, Object>) r.data();
+            Map<String, Object> data = asMap(r.data());
             token = String.valueOf(data.get("token"));
-            @SuppressWarnings("unchecked")
-            Map<String, Object> user = (Map<String, Object>) data.get("user");
+            Map<String, Object> user = asMap(data.get("user"));
             userId = ((Number) user.get("user_id")).intValue();
         }
         return r;
+    }
+
+    private static Map<String, Object> asMap(Object value) throws IOException {
+        if (!(value instanceof Map<?, ?> raw)) {
+            throw new IOException("Unexpected server response payload.");
+        }
+        Map<String, Object> out = new java.util.LinkedHashMap<>();
+        for (Map.Entry<?, ?> entry : raw.entrySet()) {
+            out.put(String.valueOf(entry.getKey()), entry.getValue());
+        }
+        return out;
     }
 
     public int userId() {

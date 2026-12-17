@@ -4,11 +4,14 @@ import com.university.client.controller.AdminDashboardController;
 import com.university.client.controller.InstructorDashboardController;
 import com.university.client.controller.LoginController;
 import com.university.client.controller.StudentDashboardController;
+import com.university.client.model.ReportExporter;
 import com.university.client.model.TableFilter;
 import com.university.client.network.ServerConnection;
 import com.university.shared.protocol.ActionType;
 import com.university.shared.protocol.Response;
 import javafx.animation.FillTransition;
+import javafx.animation.KeyFrame;
+import javafx.animation.Timeline;
 import javafx.application.Application;
 import javafx.application.Platform;
 import javafx.beans.property.SimpleObjectProperty;
@@ -29,11 +32,13 @@ import javafx.scene.control.Button;
 import javafx.scene.control.ButtonBar;
 import javafx.scene.control.ButtonType;
 import javafx.scene.control.ComboBox;
+import javafx.scene.control.DatePicker;
 import javafx.scene.control.Dialog;
 import javafx.scene.control.DialogPane;
 import javafx.scene.control.Label;
 import javafx.scene.control.ListCell;
 import javafx.scene.control.PasswordField;
+import javafx.scene.control.ScrollPane;
 import javafx.scene.control.Separator;
 import javafx.scene.control.Tab;
 import javafx.scene.control.TabPane;
@@ -47,18 +52,27 @@ import javafx.scene.layout.GridPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
+import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
 import javafx.scene.paint.Color;
 import javafx.scene.shape.SVGPath;
+import javafx.stage.FileChooser;
 import javafx.stage.Stage;
 import javafx.util.Duration;
 
+import java.io.File;
 import java.io.IOException;
+import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
@@ -71,6 +85,7 @@ public class ClientApp extends Application {
     private Map<String, Object> user;
     private BorderPane shell;
     private TabPane tabs;
+    private Timeline connectedUsersPoller;
 
     @Override
     public void start(Stage stage) {
@@ -251,10 +266,21 @@ public class ClientApp extends Application {
         if (lower.contains("report")) {
             return UiIcons.reports("#e2eee6");
         }
+        if (lower.contains("audit")) {
+            return UiIcons.activity("#e2eee6");
+        }
         return UiIcons.courses("#e2eee6");
     }
 
+    private void stopConnectedUsersPoller() {
+        if (connectedUsersPoller != null) {
+            connectedUsersPoller.stop();
+            connectedUsersPoller = null;
+        }
+    }
+
     private void resetToLogin() {
+        stopConnectedUsersPoller();
         if (connection != null) {
             connection.close();
         }
@@ -307,6 +333,14 @@ public class ClientApp extends Application {
         Tab myCoursesTab = tab("My courses");
         Tab gradesTab = tab("Grades");
         Tab profileTab = tab("Profile");
+        Tab reportsTab = buildReportsTab(
+                "Academic reports",
+                "Preview and export your personal academic records, schedules, and grades.",
+                List.of(
+                        new ReportOption("STUDENT_ACADEMIC", "Academic & Grade Report"),
+                        new ReportOption("STUDENT_ENROLLMENTS", "Enrolled Courses & Schedule")
+                )
+        );
 
         // --- Course Catalog ---
         VBox cv = page("Explore courses", "Search by keyword, department, instructor, or seat availability.");
@@ -544,12 +578,20 @@ public class ClientApp extends Application {
             }
         });
 
-        tabs.getTabs().addAll(coursesTab, myCoursesTab, gradesTab, profileTab);
+        tabs.getTabs().addAll(coursesTab, myCoursesTab, gradesTab, profileTab, reportsTab);
     }
 
     private void instructorTabs() {
         Tab assignedTab = tab("Assigned courses");
         Tab classesTab = tab("Class list & grades");
+        Tab reportsTab = buildReportsTab(
+                "Teaching reports",
+                "Preview and export your assigned courses, class rosters, and published grades.",
+                List.of(
+                        new ReportOption("INSTRUCTOR_COURSES", "Assigned Courses Summary"),
+                        new ReportOption("INSTRUCTOR_ROSTER", "Enrolled Students & Grades")
+                )
+        );
 
         // --- Assigned Courses ---
         VBox av = page("Your teaching", "Search your assigned courses and review enrollment capacity.");
@@ -736,13 +778,21 @@ public class ClientApp extends Application {
             );
         });
 
-        tabs.getTabs().addAll(assignedTab, classesTab);
+        tabs.getTabs().addAll(assignedTab, classesTab, reportsTab);
     }
 
     private void adminTabs() {
         Tab usersTab = tab("People");
         Tab coursesTab = tab("Courses");
-        Tab reportsTab = tab("Reports");
+        Tab reportsTab = buildReportsTab(
+                "Administrative reports",
+                "Generate, filter, and export official university-wide PDF and CSV reports.",
+                List.of(
+                        new ReportOption("ADMIN_ENROLLMENT_SUMMARY", "Enrollment & Capacity Summary"),
+                        new ReportOption("ADMIN_USER_DIRECTORY", "Students & Instructors Directory"),
+                        new ReportOption("ADMIN_COURSE_CATALOG", "Course Catalog & Assignments")
+                )
+        );
 
         // --- People ---
         VBox uv = page("People", "Search and manage student and instructor accounts.");
@@ -795,10 +845,44 @@ public class ClientApp extends Application {
             applyUserFilter.run();
         }, this::error);
 
+        userTable.setPrefHeight(250);
+
+        Label connectedTitle = new Label("Currently connected users", UiIcons.activity("#2d5547"));
+        connectedTitle.setGraphicTextGap(8);
+        connectedTitle.getStyleClass().add("section-title");
+        Label connectedCount = resultCountLabel();
+        Button refreshConnectedBtn = button("Refresh", "quiet-button", UiIcons.refresh("#2d5547"));
+        TableView<Map<String, Object>> connectedTable = table(
+                new String[]{"username", "full_name", "role", "connected_at", "active_connections", "status"},
+                new String[]{"Username", "Full name", "Role", "Connected at", "Sessions", "Status"}
+        );
+        connectedTable.setPrefHeight(190);
+        connectedTable.setPlaceholder(new Label("No users are currently connected."));
+
+        Runnable loadConnected = () -> async(ActionType.GET_CONNECTED_USERS, Map.of(), v -> {
+            List<Map<String, Object>> rows = castList(v);
+            connectedTable.setItems(FXCollections.observableArrayList(rows));
+            connectedCount.setText(rows.size() + " active " + (rows.size() == 1 ? "user" : "users"));
+        }, this::error);
+
+        refreshConnectedBtn.setOnAction(e -> loadConnected.run());
+        loadConnected.run();
+
+        stopConnectedUsersPoller();
+        connectedUsersPoller = new Timeline(new KeyFrame(Duration.seconds(10), e -> {
+            if (connection != null && user != null) {
+                loadConnected.run();
+            }
+        }));
+        connectedUsersPoller.setCycleCount(Timeline.INDEFINITE);
+        connectedUsersPoller.play();
+
         uv.getChildren().addAll(
                 filterBar(userSearch, userRole, userDept, userClear),
                 actionRow(userCount, refreshUsersBtn, addUserBtn, editUserBtn, delUserBtn),
-                userTable
+                userTable,
+                actionRow(connectedCount, connectedTitle, refreshConnectedBtn),
+                connectedTable
         );
         usersTab.setContent(uv);
 
@@ -922,59 +1006,403 @@ public class ClientApp extends Application {
             ));
         });
 
-        // --- Reports ---
-        VBox rv = page("University overview", "A live summary of enrollment and available seats.");
-        VBox cards = new VBox(12);
-        TextField reportSearch = searchField("Filter report by course name");
-        ComboBox<String> reportAvail = filterBox("Availability", List.of(TableFilter.ALL, TableFilter.AVAILABLE_ONLY, TableFilter.FULL_ONLY));
-        Button reportClear = button("Clear", "quiet-button", UiIcons.clear("#2d5547"));
-        Button reportRefresh = button("Refresh report", "primary-button", UiIcons.refresh("#ffffff"));
-        Label reportCount = resultCountLabel();
+        tabs.getTabs().addAll(usersTab, coursesTab, reportsTab, buildAuditLogTab());
+    }
 
-        TableView<Map<String, Object>> reportTable = table(
-                new String[]{"course_name", "capacity", "enrolled_count", "available_seats"},
-                new String[]{"Course", "Capacity", "Enrolled", "Seats available"}
+    private Tab buildAuditLogTab() {
+        Tab tab = tab("Audit Log");
+        VBox av = page("Audit Log", "Chronological timeline of administrative actions across all administrators.");
+
+        TextField search = searchField("Search admin, target, or details...");
+        ComboBox<String> adminBox = filterBox("Administrator", List.of(TableFilter.ALL));
+        ComboBox<String> actionBox = filterBox("Action", List.of(TableFilter.ALL, "CREATE", "UPDATE", "DELETE"));
+        ComboBox<String> entityBox = filterBox("Entity", List.of(TableFilter.ALL, "USER", "COURSE", "ENROLLMENT", "GRADE"));
+        DatePicker fromPicker = new DatePicker();
+        fromPicker.setPromptText("From date");
+        fromPicker.setPrefWidth(135);
+        DatePicker toPicker = new DatePicker();
+        toPicker.setPromptText("To date");
+        toPicker.setPrefWidth(135);
+        Button clearBtn = button("Clear", "quiet-button", UiIcons.clear("#2d5547"));
+        Button refreshBtn = button("Refresh", "quiet-button", UiIcons.refresh("#2d5547"));
+        Label countLabel = resultCountLabel();
+
+        VBox timelineItems = new VBox(10);
+        timelineItems.setPadding(new Insets(4, 2, 12, 2));
+
+        Button loadMoreBtn = button("Load older events", "quiet-button", null);
+        loadMoreBtn.setVisible(false);
+        loadMoreBtn.setManaged(false);
+        HBox footerRow = new HBox(loadMoreBtn);
+        footerRow.setAlignment(Pos.CENTER);
+        footerRow.setPadding(new Insets(8, 0, 4, 0));
+
+        VBox timelineContainer = new VBox(8, timelineItems, footerRow);
+        ScrollPane scroll = new ScrollPane(timelineContainer);
+        scroll.setFitToWidth(true);
+        scroll.getStyleClass().add("audit-timeline-scroll");
+        VBox.setVgrow(scroll, Priority.ALWAYS);
+
+        final int pageSize = 25;
+        final AtomicInteger offset = new AtomicInteger(0);
+        final AtomicInteger shownCount = new AtomicInteger(0);
+        final AtomicBoolean updatingAdmins = new AtomicBoolean(false);
+
+        java.util.function.Consumer<Boolean> loadAudit = append -> {
+            if (!append) {
+                offset.set(0);
+            }
+            Map<String, Object> req = new HashMap<>();
+            req.put("limit", pageSize);
+            req.put("offset", offset.get());
+            req.put("keyword", search.getText());
+            req.put("adminUsername", adminBox.getValue());
+            req.put("actionType", actionBox.getValue());
+            req.put("entityType", entityBox.getValue());
+            if (fromPicker.getValue() != null) {
+                req.put("fromDate", fromPicker.getValue().toString());
+            }
+            if (toPicker.getValue() != null) {
+                req.put("toDate", toPicker.getValue().toString());
+            }
+
+            async(ActionType.GET_AUDIT_LOGS, req, v -> {
+                Map<String, Object> payload = cast(v);
+                List<Map<String, Object>> items = castList(payload.get("items"));
+                long total = payload.get("total") instanceof Number n ? n.longValue() : items.size();
+                boolean hasMore = Boolean.TRUE.equals(payload.get("hasMore"));
+
+                List<Map<String, Object>> admins = castList(payload.get("admins"));
+                List<String> adminOptions = new ArrayList<>();
+                adminOptions.add(TableFilter.ALL);
+                for (Map<String, Object> a : admins) {
+                    String uname = str(a, "admin_username");
+                    if (!uname.isBlank()) {
+                        adminOptions.add(uname);
+                    }
+                }
+                updatingAdmins.set(true);
+                try {
+                    refreshOptions(adminBox, adminOptions);
+                } finally {
+                    updatingAdmins.set(false);
+                }
+
+                if (!append) {
+                    timelineItems.getChildren().clear();
+                    shownCount.set(0);
+                }
+
+                if (items.isEmpty() && shownCount.get() == 0) {
+                    VBox emptyBox = new VBox(6);
+                    emptyBox.getStyleClass().add("audit-empty");
+                    Label emptyTitle = new Label("No administrative audit events found");
+                    emptyTitle.getStyleClass().add("audit-target");
+                    Label emptySub = new Label("Administrative creations, updates, and deletions will appear here chronologically.");
+                    emptySub.getStyleClass().add("audit-actor");
+                    emptyBox.getChildren().addAll(emptyTitle, emptySub);
+                    timelineItems.getChildren().add(emptyBox);
+                } else {
+                    for (Map<String, Object> item : items) {
+                        timelineItems.getChildren().add(auditCard(item));
+                    }
+                    shownCount.addAndGet(items.size());
+                }
+
+                offset.set(shownCount.get());
+                countLabel.setText("Showing " + shownCount.get() + " of " + total + " events");
+                loadMoreBtn.setVisible(hasMore);
+                loadMoreBtn.setManaged(hasMore);
+            }, this::error);
+        };
+
+        search.textProperty().addListener((o, a, b) -> loadAudit.accept(false));
+        adminBox.setOnAction(e -> {
+            if (!updatingAdmins.get()) {
+                loadAudit.accept(false);
+            }
+        });
+        actionBox.setOnAction(e -> loadAudit.accept(false));
+        entityBox.setOnAction(e -> loadAudit.accept(false));
+        fromPicker.setOnAction(e -> loadAudit.accept(false));
+        toPicker.setOnAction(e -> loadAudit.accept(false));
+        clearBtn.setOnAction(e -> {
+            search.clear();
+            adminBox.setValue(TableFilter.ALL);
+            actionBox.setValue(TableFilter.ALL);
+            entityBox.setValue(TableFilter.ALL);
+            fromPicker.setValue(null);
+            toPicker.setValue(null);
+            loadAudit.accept(false);
+        });
+        refreshBtn.setOnAction(e -> loadAudit.accept(false));
+        loadMoreBtn.setOnAction(e -> loadAudit.accept(true));
+
+        av.getChildren().addAll(
+                filterBar(search, adminBox, actionBox, entityBox, fromPicker, toPicker, clearBtn),
+                actionRow(countLabel, refreshBtn),
+                scroll
         );
-        ObservableList<Map<String, Object>> reportMaster = FXCollections.observableArrayList();
-        FilteredList<Map<String, Object>> reportFiltered = bindFilterable(
-                reportTable,
-                reportMaster,
-                reportCount,
-                "courses",
-                () -> row -> TableFilter.matchesKeyword(row, reportSearch.getText(), "course_name")
-                        && TableFilter.matchesAvailability(row, "available_seats", "capacity", "enrolled_count", reportAvail.getValue())
-        );
+        tab.setContent(av);
+        loadAudit.accept(false);
+        return tab;
+    }
 
-        Runnable applyReportFilter = () -> updateFilter(reportFiltered, reportTable, reportMaster, reportCount, "courses",
-                row -> TableFilter.matchesKeyword(row, reportSearch.getText(), "course_name")
-                        && TableFilter.matchesAvailability(row, "available_seats", "capacity", "enrolled_count", reportAvail.getValue()));
+    private HBox auditCard(Map<String, Object> item) {
+        String actionType = str(item, "action_type").toUpperCase(Locale.ROOT);
+        String entityType = str(item, "entity_type").toUpperCase(Locale.ROOT);
+        String target = str(item, "target_label");
+        String desc = str(item, "description");
+        String adminName = str(item, "admin_name");
+        String adminUser = str(item, "admin_username");
+        String timestamp = str(item, "created_at");
 
-        reportSearch.textProperty().addListener((o, a, b) -> applyReportFilter.run());
-        reportAvail.setOnAction(e -> applyReportFilter.run());
-        reportClear.setOnAction(e -> {
-            reportSearch.clear();
-            reportAvail.setValue(TableFilter.ALL);
-            applyReportFilter.run();
+        Node iconNode;
+        String badgeStyle;
+        String pillStyle;
+        switch (actionType) {
+            case "CREATE" -> {
+                iconNode = UiIcons.plus("#1e6b43");
+                badgeStyle = "audit-badge-create";
+                pillStyle = "audit-pill-create";
+            }
+            case "DELETE" -> {
+                iconNode = UiIcons.trash("#b91c1c");
+                badgeStyle = "audit-badge-delete";
+                pillStyle = "audit-pill-delete";
+            }
+            default -> {
+                iconNode = UiIcons.edit("#1d4ed8");
+                badgeStyle = "audit-badge-update";
+                pillStyle = "audit-pill-update";
+            }
+        }
+
+        StackPane badge = new StackPane(iconNode);
+        badge.getStyleClass().addAll("audit-badge", badgeStyle);
+
+        Label actionPill = new Label(actionType);
+        actionPill.getStyleClass().addAll("audit-pill", pillStyle);
+        Label entityPill = new Label(entityType);
+        entityPill.getStyleClass().addAll("audit-pill", "audit-pill-entity");
+        Label targetLabel = new Label(target.isBlank() ? entityType : target);
+        targetLabel.getStyleClass().add("audit-target");
+
+        Region spacer = new Region();
+        HBox.setHgrow(spacer, Priority.ALWAYS);
+        Label timeLabel = new Label(timestamp);
+        timeLabel.getStyleClass().add("audit-time");
+
+        HBox topRow = new HBox(8, actionPill, entityPill, targetLabel, spacer, timeLabel);
+        topRow.setAlignment(Pos.CENTER_LEFT);
+
+        Label descLabel = new Label(desc);
+        descLabel.getStyleClass().add("audit-desc");
+        descLabel.setMaxWidth(Double.MAX_VALUE);
+
+        Label actorLabel = new Label("Performed by " + adminName + " (@" + adminUser + ")");
+        actorLabel.getStyleClass().add("audit-actor");
+
+        VBox content = new VBox(5, topRow, descLabel, actorLabel);
+        HBox.setHgrow(content, Priority.ALWAYS);
+
+        HBox card = new HBox(12, badge, content);
+        card.setAlignment(Pos.TOP_LEFT);
+        card.getStyleClass().add("audit-card");
+        return card;
+    }
+
+    private record ReportOption(String code, String label) {
+        @Override
+        public String toString() {
+            return label;
+        }
+    }
+
+    private Tab buildReportsTab(String heading, String subheading, List<ReportOption> options) {
+        Tab tab = tab("Reports");
+        VBox rv = page(heading, subheading);
+
+        ComboBox<ReportOption> reportBox = new ComboBox<>(FXCollections.observableArrayList(options));
+        reportBox.setPrefWidth(260);
+        reportBox.getSelectionModel().selectFirst();
+
+        TextField filterField = searchField("Filter report rows by keyword...");
+        Button clearBtn = button("Clear", "quiet-button", UiIcons.clear("#2d5547"));
+        Button refreshBtn = button("Refresh", "quiet-button", UiIcons.refresh("#2d5547"));
+        Button exportPdfBtn = button("Export PDF", "primary-button", UiIcons.download("#ffffff"));
+        Button exportCsvBtn = button("Export CSV", "quiet-button", UiIcons.download("#2d5547"));
+        Label countLabel = resultCountLabel();
+
+        VBox metricsBox = new VBox(8);
+        TableView<Map<String, Object>> previewTable = new TableView<>();
+        previewTable.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY_ALL_COLUMNS);
+        previewTable.setPlaceholder(new Label("No report records available."));
+        VBox.setVgrow(previewTable, Priority.ALWAYS);
+
+        ObservableList<Map<String, Object>> masterRows = FXCollections.observableArrayList();
+        FilteredList<Map<String, Object>> filteredRows = new FilteredList<>(masterRows, r -> true);
+        SortedList<Map<String, Object>> sortedRows = new SortedList<>(filteredRows);
+        sortedRows.comparatorProperty().bind(previewTable.comparatorProperty());
+        previewTable.setItems(sortedRows);
+
+        final AtomicReference<Map<String, Object>> currentReport = new AtomicReference<>();
+        final AtomicReference<List<String>> currentKeys = new AtomicReference<>(List.of());
+
+        Runnable updateControls = () -> {
+            int shown = filteredRows.size();
+            int total = masterRows.size();
+            countLabel.setText("Showing " + shown + " of " + total + " records");
+            boolean empty = shown == 0 || currentReport.get() == null;
+            exportPdfBtn.setDisable(empty);
+            exportCsvBtn.setDisable(empty);
+        };
+
+        Runnable applyFilter = () -> {
+            String query = filterField.getText();
+            String[] keys = currentKeys.get().toArray(String[]::new);
+            filteredRows.setPredicate(row -> TableFilter.matchesKeyword(row, query, keys));
+            updateControls.run();
+        };
+
+        filterField.textProperty().addListener((o, a, b) -> applyFilter.run());
+        clearBtn.setOnAction(e -> {
+            filterField.clear();
+            applyFilter.run();
         });
 
+        Runnable loadSelectedReport = () -> {
+            ReportOption selected = reportBox.getValue();
+            if (selected == null) {
+                return;
+            }
+            async(ActionType.GET_ROLE_REPORT, Map.of("reportType", selected.code()), v -> {
+                Map<String, Object> report = cast(v);
+                currentReport.set(report);
+                List<String> keys = castStringList(report.get("keys"));
+                List<String> headers = castStringList(report.get("headers"));
+                currentKeys.set(keys);
+                rebuildPreviewColumns(previewTable, keys, headers);
+                renderReportMetrics(metricsBox, castList(report.get("metrics")));
+                masterRows.setAll(castList(report.get("rows")));
+                applyFilter.run();
+            }, this::error);
+        };
+
+        reportBox.setOnAction(e -> loadSelectedReport.run());
+        refreshBtn.setOnAction(e -> loadSelectedReport.run());
+        exportPdfBtn.setOnAction(e -> exportReportAsync(true, currentReport.get(), List.copyOf(sortedRows), exportPdfBtn, exportCsvBtn));
+        exportCsvBtn.setOnAction(e -> exportReportAsync(false, currentReport.get(), List.copyOf(sortedRows), exportPdfBtn, exportCsvBtn));
+
         rv.getChildren().addAll(
-                cards,
-                filterBar(reportSearch, reportAvail, reportClear),
-                actionRow(reportCount, reportRefresh),
-                reportTable
+                metricsBox,
+                filterBar(reportBox, filterField, clearBtn),
+                actionRow(countLabel, refreshBtn, exportPdfBtn, exportCsvBtn),
+                previewTable
         );
-        reportsTab.setContent(rv);
+        tab.setContent(rv);
+        loadSelectedReport.run();
+        return tab;
+    }
 
-        Runnable loadReports = () -> async(ActionType.GET_REPORTS, Map.of(), v -> {
-            Map<String, Object> m = cast(v);
-            cards.getChildren().setAll(metricRow("Students", str(m, "students"), "Active enrollments", str(m, "activeEnrollments")));
-            reportMaster.setAll(castList(m.get("courses")));
-            applyReportFilter.run();
-        }, this::error);
-        reportRefresh.setOnAction(e -> loadReports.run());
-        loadReports.run();
+    private void rebuildPreviewColumns(TableView<Map<String, Object>> tableView, List<String> keys, List<String> headers) {
+        tableView.getColumns().clear();
+        for (int i = 0; i < keys.size() && i < headers.size(); i++) {
+            String key = keys.get(i);
+            TableColumn<Map<String, Object>, Object> col = new TableColumn<>(headers.get(i));
+            col.setCellValueFactory(c -> new SimpleObjectProperty<>(c.getValue().get(key)));
+            col.setCellFactory(c -> new TableCell<>() {
+                @Override
+                protected void updateItem(Object item, boolean empty) {
+                    super.updateItem(item, empty);
+                    if (empty || item == null) {
+                        setText("");
+                        setAlignment(Pos.CENTER_LEFT);
+                    } else {
+                        setText(item.toString());
+                        setAlignment(isNumericCell(key, item) ? Pos.CENTER : Pos.CENTER_LEFT);
+                    }
+                }
+            });
+            configureColumnWidths(col, key);
+            tableView.getColumns().add(col);
+        }
+    }
 
-        tabs.getTabs().addAll(usersTab, coursesTab, reportsTab);
+    private void renderReportMetrics(VBox metricsBox, List<Map<String, Object>> metrics) {
+        metricsBox.getChildren().clear();
+        if (metrics.isEmpty()) {
+            return;
+        }
+        HBox row = new HBox(12);
+        for (Map<String, Object> m : metrics) {
+            row.getChildren().add(metric(str(m, "label"), str(m, "value")));
+        }
+        metricsBox.getChildren().add(row);
+    }
+
+    private void exportReportAsync(
+            boolean pdf,
+            Map<String, Object> reportData,
+            List<Map<String, Object>> rows,
+            Button exportPdfBtn,
+            Button exportCsvBtn) {
+        if (reportData == null || rows.isEmpty()) {
+            error("No report data available to export.");
+            return;
+        }
+        String rawType = str(reportData, "reportType").toLowerCase(Locale.ROOT).replace('_', '-');
+        String ext = pdf ? "pdf" : "csv";
+        FileChooser chooser = new FileChooser();
+        chooser.setTitle(pdf ? "Export Report as PDF" : "Export Report as CSV");
+        chooser.setInitialFileName("campus-" + (rawType.isBlank() ? "report" : rawType) + "." + ext);
+        chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter(
+                pdf ? "PDF Documents (*.pdf)" : "CSV Files (*.csv)",
+                "*." + ext
+        ));
+        File chosen = chooser.showSaveDialog(stage);
+        if (chosen == null) {
+            return;
+        }
+        Path target = chosen.toPath();
+        exportPdfBtn.setDisable(true);
+        exportCsvBtn.setDisable(true);
+
+        Task<Void> task = new Task<>() {
+            @Override
+            protected Void call() throws Exception {
+                if (pdf) {
+                    ReportExporter.exportPdf(target, reportData, rows);
+                } else {
+                    ReportExporter.exportCsv(
+                            target,
+                            castStringList(reportData.get("keys")),
+                            castStringList(reportData.get("headers")),
+                            rows
+                    );
+                }
+                return null;
+            }
+        };
+        task.setOnSucceeded(e -> {
+            exportPdfBtn.setDisable(false);
+            exportCsvBtn.setDisable(false);
+            info((pdf ? "PDF" : "CSV") + " report exported to " + chosen.getName());
+        });
+        task.setOnFailed(e -> {
+            exportPdfBtn.setDisable(false);
+            exportCsvBtn.setDisable(false);
+            Throwable ex = task.getException();
+            error(ex == null ? "Failed to export report." : ex.getMessage());
+        });
+        new Thread(task, "campus-report-export").start();
+    }
+
+    private static List<String> castStringList(Object v) {
+        if (!(v instanceof List<?> raw)) {
+            return List.of();
+        }
+        return raw.stream().map(o -> Objects.toString(o, "")).toList();
     }
 
     private void changePasswordDialog() {
@@ -1326,7 +1754,7 @@ public class ClientApp extends Application {
 
     private TableView<Map<String, Object>> table(String[] keys, String[] names) {
         TableView<Map<String, Object>> t = new TableView<>();
-        t.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY_FLEX_LAST_COLUMN);
+        t.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY_ALL_COLUMNS);
         t.setPlaceholder(new Label("Nothing to show yet"));
         for (int i = 0; i < keys.length; i++) {
             final String key = keys[i];
@@ -1339,23 +1767,71 @@ public class ClientApp extends Application {
                     if (empty || val == null) {
                         setText("");
                         setTooltip(null);
+                        setAlignment(Pos.CENTER_LEFT);
                     } else {
                         String text = val.toString();
                         setText(text);
                         setTooltip(text.length() > 36 ? new Tooltip(text) : null);
+                        setAlignment(isNumericCell(key, val) ? Pos.CENTER : Pos.CENTER_LEFT);
                     }
                 }
             });
-            c.setMinWidth(85);
+            configureColumnWidths(c, key);
             t.getColumns().add(c);
         }
         VBox.setVgrow(t, Priority.ALWAYS);
         return t;
     }
 
-    private VBox metricRow(String a, String av, String b, String bv) {
-        HBox h = new HBox(14, metric(a, av), metric(b, bv));
-        return new VBox(h);
+    private static void configureColumnWidths(TableColumn<Map<String, Object>, Object> col, String key) {
+        if (key == null) {
+            col.setMinWidth(90);
+            return;
+        }
+        if (key.equals("id") || key.endsWith("_id") || key.equals("academic_year") || key.equals("grade")) {
+            col.setMinWidth(60);
+            col.setPrefWidth(75);
+            col.setMaxWidth(95);
+        } else if (key.equals("capacity")
+                || key.equals("enrolled")
+                || key.equals("enrolled_count")
+                || key.equals("available_seats")
+                || key.equals("seats_available")
+                || key.equals("score")
+                || key.equals("total_users")
+                || key.equals("active_connections")) {
+            col.setMinWidth(85);
+            col.setPrefWidth(115);
+            col.setMaxWidth(145);
+        } else if (key.equals("description")
+                || key.equals("course_name")
+                || key.equals("full_name")
+                || key.equals("email")
+                || key.equals("schedule")
+                || key.equals("instructor_name")) {
+            col.setMinWidth(135);
+            col.setPrefWidth(230);
+        } else {
+            col.setMinWidth(95);
+            col.setPrefWidth(140);
+        }
+    }
+
+    private static boolean isNumericCell(String key, Object val) {
+        if (val instanceof Number) {
+            return true;
+        }
+        return key != null && (key.equals("id")
+                || key.endsWith("_id")
+                || key.equals("capacity")
+                || key.equals("enrolled")
+                || key.equals("enrolled_count")
+                || key.equals("available_seats")
+                || key.equals("seats_available")
+                || key.equals("academic_year")
+                || key.equals("score")
+                || key.equals("total_users")
+                || key.equals("active_connections"));
     }
 
     private VBox metric(String label, String number) {
@@ -1411,14 +1887,28 @@ public class ClientApp extends Application {
         a.showAndWait().filter(x -> x == ButtonType.OK).ifPresent(x -> action.run());
     }
 
-    @SuppressWarnings("unchecked")
     private static Map<String, Object> cast(Object v) {
-        return (Map<String, Object>) v;
+        if (!(v instanceof Map<?, ?> raw)) {
+            return Map.of();
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        for (Map.Entry<?, ?> entry : raw.entrySet()) {
+            out.put(String.valueOf(entry.getKey()), entry.getValue());
+        }
+        return out;
     }
 
-    @SuppressWarnings("unchecked")
     private static List<Map<String, Object>> castList(Object v) {
-        return v == null ? List.of() : (List<Map<String, Object>>) v;
+        if (!(v instanceof List<?> raw)) {
+            return List.of();
+        }
+        List<Map<String, Object>> out = new ArrayList<>(raw.size());
+        for (Object item : raw) {
+            if (item instanceof Map<?, ?>) {
+                out.add(cast(item));
+            }
+        }
+        return out;
     }
 
     private static String str(Map<String, Object> m, String k) {
@@ -1435,6 +1925,7 @@ public class ClientApp extends Application {
 
     @Override
     public void stop() {
+        stopConnectedUsersPoller();
         if (connection != null) {
             connection.close();
         }

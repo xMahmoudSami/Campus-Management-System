@@ -57,6 +57,12 @@ class PasswordChangeTest {
         }
 
         @Override
+        public void updatePassword(int userId, String username, String newPassword, Map<String, Object> actor)
+                throws SQLException {
+            updatePassword(userId, username, newPassword);
+        }
+
+        @Override
         public void updatePassword(int userId, String username, String newPassword) throws SQLException {
             if (userId < 1 || username == null || username.isBlank()) {
                 throw new SQLException("Authenticated account identity is required");
@@ -99,8 +105,7 @@ class PasswordChangeTest {
             String newPw = entry[2];
 
             Map<String, Object> login = auth.login(username, oldPw);
-            @SuppressWarnings("unchecked")
-            Map<String, Object> sessionUser = (Map<String, Object>) login.get("user");
+            Map<String, Object> sessionUser = asMap(login.get("user"));
             String token = String.valueOf(login.get("token"));
 
             auth.changePassword(sessionUser, username, newPw);
@@ -125,8 +130,7 @@ class PasswordChangeTest {
         AuthService auth = new AuthService(dao);
 
         Map<String, Object> login = auth.login("synth_user", "InitialPass1!");
-        @SuppressWarnings("unchecked")
-        Map<String, Object> sessionUser = (Map<String, Object>) login.get("user");
+        Map<String, Object> sessionUser = asMap(login.get("user"));
 
         SQLException mismatch = assertThrows(SQLException.class,
                 () -> auth.changePassword(sessionUser, "another_user", "ValidNewPass1!"));
@@ -191,8 +195,7 @@ class PasswordChangeTest {
                         Map.of("username", "alice", "password", "AlicePass1!")));
                 Response loginResp = ProtocolCodec.read(in, Response.class);
                 assertTrue(loginResp.success());
-                @SuppressWarnings("unchecked")
-                Map<String, Object> loginData = (Map<String, Object>) loginResp.data();
+                Map<String, Object> loginData = asMap(loginResp.data());
                 String aliceToken = String.valueOf(loginData.get("token"));
 
                 // Attempt to change bob's password by forging userId or username is rejected.
@@ -220,6 +223,17 @@ class PasswordChangeTest {
         } finally {
             pool.shutdownNow();
         }
+    }
+
+    private static Map<String, Object> asMap(Object value) {
+        if (!(value instanceof Map<?, ?> raw)) {
+            return Map.of();
+        }
+        Map<String, Object> out = new java.util.LinkedHashMap<>();
+        for (Map.Entry<?, ?> entry : raw.entrySet()) {
+            out.put(String.valueOf(entry.getKey()), entry.getValue());
+        }
+        return out;
     }
 
     private static SSLSocket connect(SSLContext ctx, String host, int port) throws IOException {

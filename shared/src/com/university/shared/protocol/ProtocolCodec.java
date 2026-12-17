@@ -15,27 +15,39 @@ public final class ProtocolCodec {
         ProtocolIO.write(out, encode(value));
     }
 
-    @SuppressWarnings("unchecked")
     public static <T> T read(DataInputStream in, Class<T> type) throws IOException {
         Object parsed = new Parser(ProtocolIO.read(in)).parse();
+        Map<String, Object> m = toMap(parsed);
         if (type == Request.class) {
-            Map<String, Object> m = (Map<String, Object>) parsed;
-            return (T) new Request(
-                    ActionType.valueOf(m.get("action").toString()),
+            return type.cast(new Request(
+                    ActionType.valueOf(String.valueOf(m.get("action"))),
                     ((Number) m.getOrDefault("userId", 0)).intValue(),
-                    (String) m.get("token"),
-                    (Map<String, Object>) m.get("payload")
-            );
+                    m.get("token") == null ? null : String.valueOf(m.get("token")),
+                    toMap(m.get("payload"))
+            ));
         }
         if (type == Response.class) {
-            Map<String, Object> m = (Map<String, Object>) parsed;
-            return (T) new Response(
+            return type.cast(new Response(
                     Boolean.TRUE.equals(m.get("success")),
                     String.valueOf(m.get("message")),
                     m.get("data")
-            );
+            ));
         }
         throw new IOException("Unsupported protocol type: " + type);
+    }
+
+    private static Map<String, Object> toMap(Object value) throws IOException {
+        if (value == null) {
+            return null;
+        }
+        if (!(value instanceof Map<?, ?> raw)) {
+            throw new IOException("Expected object payload, got " + value.getClass().getSimpleName());
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        for (Map.Entry<?, ?> entry : raw.entrySet()) {
+            out.put(String.valueOf(entry.getKey()), entry.getValue());
+        }
+        return out;
     }
 
     private static String encode(Object x) {

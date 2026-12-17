@@ -5,6 +5,7 @@ import com.university.server.service.AdminService;
 import com.university.server.service.AuthService;
 import com.university.server.service.CourseService;
 import com.university.server.service.EnrollmentService;
+import com.university.server.service.ReportService;
 import com.university.shared.protocol.ActionType;
 import com.university.shared.protocol.ProtocolCodec;
 import com.university.shared.protocol.Request;
@@ -28,12 +29,18 @@ public class ClientHandler implements Runnable {
     private final AuthService auth;
     private final CourseService courses = new CourseService();
     private final EnrollmentService enrollments = new EnrollmentService();
-    private final AdminService admin = new AdminService();
+    private final AdminService admin;
+    private final ReportService reportService = new ReportService();
     private String activeToken;
 
     public ClientHandler(Socket socket, AuthService auth) {
+        this(socket, auth, new AdminService());
+    }
+
+    public ClientHandler(Socket socket, AuthService auth, AdminService admin) {
         this.socket = socket;
         this.auth = auth;
+        this.admin = admin;
     }
 
     @Override
@@ -80,7 +87,11 @@ public class ClientHandler implements Runnable {
         Map<String, Object> p = r.payload();
 
         if (r.action() == ActionType.LOGIN) {
-            Map<String, Object> data = auth.login(str(p, "username"), rawStr(p, "password"));
+            Map<String, Object> data = auth.login(
+                    str(p, "username"),
+                    rawStr(p, "password"),
+                    () -> !socket.isClosed()
+            );
             if (activeToken != null) {
                 auth.logout(activeToken);
             }
@@ -179,7 +190,7 @@ public class ClientHandler implements Runnable {
                     case "LIST_USERS" -> data = admin.users();
                     case "INSTRUCTORS" -> data = admin.instructors();
                     default -> {
-                        admin.user(op, p);
+                        admin.user(u, op, p);
                         msg = "User saved";
                     }
                 }
@@ -189,12 +200,21 @@ public class ClientHandler implements Runnable {
                 String op = r.action() == ActionType.ADD_COURSE
                         ? "ADD"
                         : r.action() == ActionType.UPDATE_COURSE ? "UPDATE" : "DELETE";
-                admin.course(op, p);
+                admin.course(u, op, p);
                 msg = "Course saved";
             }
             case GET_REPORTS -> {
                 require(role, "ADMIN");
                 data = admin.reports();
+            }
+            case GET_ROLE_REPORT -> data = reportService.buildReport(u, str(p, "reportType"));
+            case GET_CONNECTED_USERS -> {
+                require(role, "ADMIN");
+                data = auth.connectedUsers();
+            }
+            case GET_AUDIT_LOGS -> {
+                require(role, "ADMIN");
+                data = admin.auditLogs(p);
             }
             case CHANGE_PASSWORD -> {
                 auth.changePassword(u, str(p, "username"), rawStr(p, "newPassword"));

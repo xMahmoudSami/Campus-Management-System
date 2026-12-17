@@ -93,6 +93,11 @@ public class UserDAO {
     }
 
     public void updatePassword(int userId, String username, String newPassword) throws SQLException {
+        updatePassword(userId, username, newPassword, null);
+    }
+
+    public void updatePassword(int userId, String username, String newPassword, Map<String, Object> actor)
+            throws SQLException {
         if (userId < 1 || username == null || username.isBlank()) {
             throw new SQLException("Authenticated account identity is required");
         }
@@ -114,6 +119,19 @@ public class UserDAO {
                 p.setString(3, username);
                 if (p.executeUpdate() != 1) {
                     throw new SQLException("Account not found");
+                }
+                if (actor != null && "ADMIN".equalsIgnoreCase(str(actor, "role"))) {
+                    String adminLabel = str(actor, "full_name").isBlank() ? username : str(actor, "full_name");
+                    AuditDAO.record(
+                            c,
+                            actor,
+                            "UPDATE",
+                            "USER",
+                            userId,
+                            username,
+                            "Admin " + adminLabel + " updated their account password",
+                            Map.of("username", username, "selfPasswordChange", true)
+                    );
                 }
                 c.commit();
             } catch (SQLException e) {
@@ -139,6 +157,10 @@ public class UserDAO {
     }
 
     public void manage(String operation, Map<String, Object> d) throws SQLException {
+        manage(operation, d, null);
+    }
+
+    public void manage(String operation, Map<String, Object> d, Map<String, Object> actor) throws SQLException {
         String role = str(d, "role").toUpperCase(Locale.ROOT);
         if (!Set.of("STUDENT", "INSTRUCTOR").contains(role)) {
             throw new SQLException("Only student and instructor accounts can be managed");
@@ -179,14 +201,33 @@ public class UserDAO {
             c.setAutoCommit(false);
             try {
                 int id = num(d, "userId", 0);
+                String adminLabel = actor == null ? "Admin" : (str(actor, "full_name").isBlank() ? str(actor, "username") : str(actor, "full_name"));
                 switch (operation) {
                     case "DELETE" -> {
+                        Map<String, Object> before = findAccountSnapshot(c, id);
                         try (PreparedStatement p = c.prepareStatement("DELETE FROM Users WHERE user_id = ? AND role IN ('STUDENT', 'INSTRUCTOR')")) {
                             p.setInt(1, id);
                             if (p.executeUpdate() == 0) {
                                 throw new SQLException("Account not found");
                             }
                         }
+                        String targetName = before == null ? ("User #" + id) : str(before, "full_name");
+                        String targetUsername = before == null ? "" : str(before, "username");
+                        String targetRole = before == null ? role : str(before, "role");
+                        String targetDept = before == null ? "" : str(before, "department");
+                        String label = targetUsername.isBlank() ? targetName : targetName + " (" + targetUsername + ")";
+                        AuditDAO.record(
+                                c,
+                                actor,
+                                "DELETE",
+                                "USER",
+                                id,
+                                label,
+                                "Admin " + adminLabel + " deleted " + targetRole.toLowerCase(Locale.ROOT)
+                                        + " account '" + targetName + "'"
+                                        + (targetUsername.isBlank() ? "" : " (" + targetUsername + ")"),
+                                Map.of("role", targetRole, "username", targetUsername, "department", targetDept)
+                        );
                     }
                     case "ADD" -> {
                         String q = "INSERT INTO Users(username, password_hash, full_name, email, role) VALUES(?, ?, ?, ?, ?)";
@@ -217,13 +258,29 @@ public class UserDAO {
                                 p.executeUpdate();
                             }
                         }
+                        String targetName = str(d, "fullName");
+                        String targetUsername = str(d, "username");
+                        AuditDAO.record(
+                                c,
+                                actor,
+                                "CREATE",
+                                "USER",
+                                uid,
+                                targetName + " (" + targetUsername + ")",
+                                "Admin " + adminLabel + " created " + role.toLowerCase(Locale.ROOT)
+                                        + " account '" + targetName + "' (" + targetUsername + ", " + str(d, "department") + ")",
+                                Map.of("role", role, "username", targetUsername, "department", str(d, "department"))
+                        );
                     }
                     default -> {
+                        Map<String, Object> before = findAccountSnapshot(c, id);
                         try (PreparedStatement p = c.prepareStatement("UPDATE Users SET full_name = ?, email = ? WHERE user_id = ? AND role IN ('STUDENT', 'INSTRUCTOR')")) {
                             p.setString(1, str(d, "fullName"));
                             p.setString(2, str(d, "email"));
                             p.setInt(3, id);
-                            p.executeUpdate();
+                            if (p.executeUpdate() == 0) {
+                                throw new SQLException("Account not found");
+                            }
                         }
                         String sql = "STUDENT".equals(role)
                                 ? "UPDATE Students SET department = ?, academic_year = ? WHERE user_id = ?"
@@ -238,6 +295,21 @@ public class UserDAO {
                             }
                             p.executeUpdate();
                         }
+                        String targetName = str(d, "fullName");
+                        String targetUsername = before == null ? "" : str(before, "username");
+                        String changes = summarizeUserChanges(before, role, d);
+                        String label = targetUsername.isBlank() ? targetName : targetName + " (" + targetUsername + ")";
+                        AuditDAO.record(
+                                c,
+                                actor,
+                                "UPDATE",
+                                "USER",
+                                id,
+                                label,
+                                "Admin " + adminLabel + " updated " + role.toLowerCase(Locale.ROOT)
+                                        + " account '" + targetName + "'" + (changes.isBlank() ? "" : " (" + changes + ")"),
+                                Map.of("role", role, "username", targetUsername, "changedFields", changes)
+                        );
                     }
                 }
                 c.commit();
@@ -249,6 +321,42 @@ public class UserDAO {
                 throw new SQLException(e);
             }
         }
+    }
+
+    private static Map<String, Object> findAccountSnapshot(Connection c, int userId) throws SQLException {
+        String q = "SELECT u.user_id, u.username, u.full_name, u.email, u.role, "
+                + "COALESCE(s.department, i.department) AS department, s.academic_year "
+                + "FROM Users u "
+                + "LEFT JOIN Students s ON s.user_id = u.user_id "
+                + "LEFT JOIN Instructors i ON i.user_id = u.user_id "
+                + "WHERE u.user_id = ?";
+        try (PreparedStatement p = c.prepareStatement(q)) {
+            p.setInt(1, userId);
+            try (ResultSet r = p.executeQuery()) {
+                List<Map<String, Object>> list = rows(r);
+                return list.isEmpty() ? null : list.get(0);
+            }
+        }
+    }
+
+    private static String summarizeUserChanges(Map<String, Object> before, String role, Map<String, Object> d) {
+        if (before == null) {
+            return "";
+        }
+        List<String> changed = new ArrayList<>();
+        if (!Objects.equals(str(before, "full_name"), str(d, "fullName"))) {
+            changed.add("name");
+        }
+        if (!Objects.equals(str(before, "email"), str(d, "email"))) {
+            changed.add("email");
+        }
+        if (!Objects.equals(str(before, "department"), str(d, "department"))) {
+            changed.add("department: " + str(before, "department") + " -> " + str(d, "department"));
+        }
+        if ("STUDENT".equals(role) && num(before, "academic_year", 0) != num(d, "academicYear", 1)) {
+            changed.add("year: " + num(before, "academic_year", 0) + " -> " + num(d, "academicYear", 1));
+        }
+        return String.join(", ", changed);
     }
 
     static String str(Map<String, Object> m, String k) {

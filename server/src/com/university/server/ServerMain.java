@@ -10,6 +10,7 @@ import java.io.IOException;
 import java.net.Socket;
 import java.sql.Connection;
 import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
@@ -22,9 +23,7 @@ public class ServerMain {
             System.out.println("Database connection ready (" + connection.getCatalog() + ").");
         }
 
-        @SuppressWarnings("resource")
-        ThreadPoolExecutor pool = new ThreadPoolExecutor(4, 32, 60, TimeUnit.SECONDS,
-                new ArrayBlockingQueue<>(256), new ThreadPoolExecutor.AbortPolicy());
+        ExecutorService pool = createWorkerPool();
         AuthService auth = new AuthService();
         try (SSLServerSocket server = TlsConfig.createServerSocket(port)) {
             System.out.println("University TLS server listening on port " + port);
@@ -45,6 +44,11 @@ public class ServerMain {
         } finally {
             pool.shutdown();
         }
+    }
+
+    private static ExecutorService createWorkerPool() {
+        return new ThreadPoolExecutor(4, 32, 60, TimeUnit.SECONDS,
+                new ArrayBlockingQueue<>(256), new ThreadPoolExecutor.AbortPolicy());
     }
 
     private static void closeQuietly(Socket socket) {

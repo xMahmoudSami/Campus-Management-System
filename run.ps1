@@ -145,6 +145,7 @@ try {
     $clientClasses = Join-Path $projectRoot 'client\target\classes'
     $mysqlJar = Join-Path $m2 'com\mysql\mysql-connector-j\8.4.0\mysql-connector-j-8.4.0.jar'
     $bcryptJar = Join-Path $m2 'org\mindrot\jbcrypt\0.4\jbcrypt-0.4.jar'
+    $openPdfJar = Join-Path $m2 'com\github\librepdf\openpdf\1.3.30\openpdf-1.3.30.jar'
     $jfxRoot = Join-Path $m2 'org\openjfx'
     $jfxJars = @(
         (Join-Path $jfxRoot 'javafx-base\21.0.6\javafx-base-21.0.6-win.jar'),
@@ -152,7 +153,7 @@ try {
         (Join-Path $jfxRoot 'javafx-controls\21.0.6\javafx-controls-21.0.6-win.jar'),
         (Join-Path $jfxRoot 'javafx-fxml\21.0.6\javafx-fxml-21.0.6-win.jar')
     )
-    foreach ($required in @($sharedClasses, $serverClasses, $clientClasses, $mysqlJar, $bcryptJar) + $jfxJars) {
+    foreach ($required in @($sharedClasses, $serverClasses, $clientClasses, $mysqlJar, $bcryptJar, $openPdfJar) + $jfxJars) {
         if (-not (Test-Path -LiteralPath $required)) {
             throw "Required build artifact or dependency missing: $required"
         }
@@ -202,7 +203,7 @@ try {
 
     Write-Host '[6/6] Launching JavaFX client...'
     $jfxPath = $jfxJars -join ';'
-    $clientCp = @($clientClasses, $sharedClasses) -join ';'
+    $clientCp = @($clientClasses, $sharedClasses, $openPdfJar) -join ';'
     $clientArgs = @(
         '--module-path', "`"$jfxPath`"",
         '--add-modules', 'javafx.controls,javafx.fxml',

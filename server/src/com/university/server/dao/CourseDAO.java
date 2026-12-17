@@ -6,9 +6,12 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Statement;
 import java.sql.Types;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 public class CourseDAO {
     private static final String LIST =
@@ -56,15 +59,46 @@ public class CourseDAO {
     }
 
     public void save(String op, Map<String, Object> d) throws SQLException {
+        save(op, d, null);
+    }
+
+    public void save(String op, Map<String, Object> d, Map<String, Object> actor) throws SQLException {
+        String adminLabel = actor == null ? "Admin"
+                : (UserDAO.str(actor, "full_name").isBlank() ? UserDAO.str(actor, "username") : UserDAO.str(actor, "full_name"));
+
         if ("DELETE".equals(op)) {
-            if (UserDAO.num(d, "courseId", 0) < 1) {
+            int courseId = UserDAO.num(d, "courseId", 0);
+            if (courseId < 1) {
                 throw new SQLException("Choose a valid course");
             }
-            try (Connection c = DatabaseConnection.open();
-                 PreparedStatement p = c.prepareStatement("DELETE FROM Courses WHERE course_id = ?")) {
-                p.setInt(1, UserDAO.num(d, "courseId", 0));
-                if (p.executeUpdate() == 0) {
-                    throw new SQLException("Course not found");
+            try (Connection c = DatabaseConnection.open()) {
+                c.setAutoCommit(false);
+                try {
+                    Map<String, Object> before = findCourseSnapshot(c, courseId, false);
+                    try (PreparedStatement p = c.prepareStatement("DELETE FROM Courses WHERE course_id = ?")) {
+                        p.setInt(1, courseId);
+                        if (p.executeUpdate() == 0) {
+                            throw new SQLException("Course not found");
+                        }
+                    }
+                    String courseName = before == null ? ("Course #" + courseId) : UserDAO.str(before, "course_name");
+                    AuditDAO.record(
+                            c,
+                            actor,
+                            "DELETE",
+                            "COURSE",
+                            courseId,
+                            courseName,
+                            "Admin " + adminLabel + " deleted course '" + courseName + "'",
+                            Map.of("courseId", courseId, "courseName", courseName)
+                    );
+                    c.commit();
+                } catch (SQLException e) {
+                    c.rollback();
+                    throw e;
+                } catch (RuntimeException e) {
+                    c.rollback();
+                    throw new SQLException(e);
                 }
             }
             return;
@@ -93,17 +127,14 @@ public class CourseDAO {
                         ? "INSERT INTO Courses(course_name, description, schedule, capacity, instructor_id) VALUES(?, ?, ?, ?, ?)"
                         : "UPDATE Courses SET course_name = ?, description = ?, schedule = ?, capacity = ?, instructor_id = ? WHERE course_id = ?";
 
+                Map<String, Object> before = null;
                 if ("UPDATE".equals(op)) {
                     int id = UserDAO.num(d, "courseId", 0);
-                    int active;
-                    try (PreparedStatement lock = c.prepareStatement("SELECT course_id FROM Courses WHERE course_id = ? FOR UPDATE")) {
-                        lock.setInt(1, id);
-                        try (ResultSet r = lock.executeQuery()) {
-                            if (!r.next()) {
-                                throw new SQLException("Course not found");
-                            }
-                        }
+                    before = findCourseSnapshot(c, id, true);
+                    if (before == null) {
+                        throw new SQLException("Course not found");
                     }
+                    int active;
                     try (PreparedStatement count = c.prepareStatement("SELECT COUNT(*) FROM Enrollments WHERE course_id = ? AND status = 'ACTIVE'")) {
                         count.setInt(1, id);
                         try (ResultSet r = count.executeQuery()) {
@@ -114,23 +145,65 @@ public class CourseDAO {
                     CourseCapacityPolicy.ensureCapacityCanBeSet(UserDAO.num(d, "capacity", 0), active);
                 }
 
-                try (PreparedStatement p = c.prepareStatement(sql)) {
+                Object iid = d.get("instructorId");
+                Integer newInstructorId = (iid == null || iid.toString().isBlank()) ? null : Integer.parseInt(iid.toString());
+                int courseId = UserDAO.num(d, "courseId", 0);
+
+                try (PreparedStatement p = "ADD".equals(op)
+                        ? c.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS)
+                        : c.prepareStatement(sql)) {
                     p.setString(1, courseName);
                     p.setString(2, UserDAO.str(d, "description"));
                     p.setString(3, schedule.isBlank() ? null : schedule);
                     p.setInt(4, UserDAO.num(d, "capacity", 1));
-                    Object iid = d.get("instructorId");
-                    if (iid == null || iid.toString().isBlank()) {
+                    if (newInstructorId == null) {
                         p.setNull(5, Types.INTEGER);
                     } else {
-                        p.setInt(5, Integer.parseInt(iid.toString()));
+                        p.setInt(5, newInstructorId);
                     }
                     if ("UPDATE".equals(op)) {
-                        p.setInt(6, UserDAO.num(d, "courseId", 0));
+                        p.setInt(6, courseId);
                     }
                     if (p.executeUpdate() == 0 && "UPDATE".equals(op)) {
                         throw new SQLException("Course not found");
                     }
+                    if ("ADD".equals(op)) {
+                        try (ResultSet g = p.getGeneratedKeys()) {
+                            if (g.next()) {
+                                courseId = g.getInt(1);
+                            }
+                        }
+                    }
+                }
+
+                String newInstructorName = findInstructorName(c, newInstructorId);
+                if ("ADD".equals(op)) {
+                    String instrText = newInstructorName.isBlank() ? "unassigned" : "instructor: " + newInstructorName;
+                    AuditDAO.record(
+                            c,
+                            actor,
+                            "CREATE",
+                            "COURSE",
+                            courseId,
+                            courseName,
+                            "Admin " + adminLabel + " created course '" + courseName + "' (capacity: "
+                                    + UserDAO.num(d, "capacity", 1) + ", " + instrText + ")",
+                            Map.of("courseId", courseId, "capacity", UserDAO.num(d, "capacity", 1), "instructor", newInstructorName)
+                    );
+                } else {
+                    String changes = summarizeCourseChanges(before, courseName, UserDAO.str(d, "description"),
+                            schedule, UserDAO.num(d, "capacity", 1), newInstructorId, newInstructorName);
+                    AuditDAO.record(
+                            c,
+                            actor,
+                            "UPDATE",
+                            "COURSE",
+                            courseId,
+                            courseName,
+                            "Admin " + adminLabel + " updated course '" + courseName + "'"
+                                    + (changes.isBlank() ? "" : " (" + changes + ")"),
+                            Map.of("courseId", courseId, "changedFields", changes)
+                    );
                 }
 
                 c.commit();
@@ -142,6 +215,71 @@ public class CourseDAO {
                 throw new SQLException(e);
             }
         }
+    }
+
+    private static Map<String, Object> findCourseSnapshot(Connection c, int courseId, boolean forUpdate) throws SQLException {
+        String sql = "SELECT c.course_id, c.course_name, c.description, c.schedule, c.capacity, c.instructor_id, "
+                + "u.full_name AS instructor_name "
+                + "FROM Courses c "
+                + "LEFT JOIN Instructors i ON i.instructor_id = c.instructor_id "
+                + "LEFT JOIN Users u ON u.user_id = i.user_id "
+                + "WHERE c.course_id = ?" + (forUpdate ? " FOR UPDATE" : "");
+        try (PreparedStatement p = c.prepareStatement(sql)) {
+            p.setInt(1, courseId);
+            try (ResultSet r = p.executeQuery()) {
+                List<Map<String, Object>> list = UserDAO.rows(r);
+                return list.isEmpty() ? null : list.get(0);
+            }
+        }
+    }
+
+    private static String findInstructorName(Connection c, Integer instructorId) throws SQLException {
+        if (instructorId == null || instructorId < 1) {
+            return "";
+        }
+        String sql = "SELECT u.full_name FROM Instructors i JOIN Users u ON u.user_id = i.user_id WHERE i.instructor_id = ?";
+        try (PreparedStatement p = c.prepareStatement(sql)) {
+            p.setInt(1, instructorId);
+            try (ResultSet r = p.executeQuery()) {
+                return r.next() ? Objects.toString(r.getString(1), "") : "";
+            }
+        }
+    }
+
+    private static String summarizeCourseChanges(
+            Map<String, Object> before,
+            String newName,
+            String newDesc,
+            String newSchedule,
+            int newCapacity,
+            Integer newInstructorId,
+            String newInstructorName) {
+        if (before == null) {
+            return "";
+        }
+        List<String> changed = new ArrayList<>();
+        String oldName = UserDAO.str(before, "course_name");
+        if (!Objects.equals(oldName, newName)) {
+            changed.add("name: " + oldName + " -> " + newName);
+        }
+        if (!Objects.equals(UserDAO.str(before, "description"), newDesc)) {
+            changed.add("description");
+        }
+        if (!Objects.equals(UserDAO.str(before, "schedule"), newSchedule)) {
+            changed.add("schedule");
+        }
+        int oldCapacity = UserDAO.num(before, "capacity", 0);
+        if (oldCapacity != newCapacity) {
+            changed.add("capacity: " + oldCapacity + " -> " + newCapacity);
+        }
+        Integer oldInstructorId = before.get("instructor_id") instanceof Number n ? n.intValue() : null;
+        if (!Objects.equals(oldInstructorId, newInstructorId)) {
+            String oldInstr = UserDAO.str(before, "instructor_name");
+            String from = oldInstr.isBlank() ? "Unassigned" : oldInstr;
+            String to = newInstructorName.isBlank() ? "Unassigned" : newInstructorName;
+            changed.add("instructor: " + from + " -> " + to);
+        }
+        return String.join(", ", changed);
     }
 
     public List<Map<String, Object>> instructors() throws SQLException {

@@ -40,6 +40,10 @@ public class CourseService {
     }
 
     public void course(String op, Map<String, Object> data) throws SQLException {
-        dao.save(op, data);
+        course(op, data, null);
+    }
+
+    public void course(String op, Map<String, Object> data, Map<String, Object> actor) throws SQLException {
+        dao.save(op, data, actor);
     }
 }
