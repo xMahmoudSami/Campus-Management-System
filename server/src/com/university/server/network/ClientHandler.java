@@ -26,6 +26,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 
+// Per-connection request loop that authenticates sessions and dispatches protocol actions
 public class ClientHandler implements Runnable {
     private final Socket socket;
     private final AuthService auth;
@@ -58,6 +59,7 @@ public class ClientHandler implements Runnable {
         this.notificationService = notificationService;
     }
 
+    // Read framed requests until client disconnect or idle timeout, cleaning up session on exit
     @Override
     public void run() {
         try (socket;
@@ -98,6 +100,7 @@ public class ClientHandler implements Runnable {
         }
     }
 
+    // Authorize session/role and route each ActionType to its service
     private Response dispatch(Request r) throws SQLException {
         Map<String, Object> p = r.payload();
 
@@ -285,6 +288,7 @@ public class ClientHandler implements Runnable {
         return Response.ok(msg, data);
     }
 
+    // Enforce role-based access control on server-side handlers
     private static void require(String actual, String expected) throws SQLException {
         if (!actual.equals(expected)) {
             throw new SQLException("This action is not permitted for your role");

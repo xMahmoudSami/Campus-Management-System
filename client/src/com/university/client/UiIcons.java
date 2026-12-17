@@ -72,6 +72,7 @@ final class UiIcons {
     static Node bell(String hexColor) { return icon(BELL, hexColor, 15); }
     static Node send(String hexColor) { return icon(SEND, hexColor, 14); }
 
+    // Scale an SVG path into a non-interactive icon node
     private static Node icon(String pathData, String hexColor, double sizePx) {
         SVGPath path = new SVGPath();
         path.setContent(pathData);

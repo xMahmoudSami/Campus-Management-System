@@ -78,6 +78,7 @@ import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 
+// Main JavaFX desktop application shell, role dashboards, and background server communication
 public class ClientApp extends Application {
     private static final String STYLESHEET = "/com/university/client/view/styles.css";
 
@@ -147,6 +148,7 @@ public class ClientApp extends Application {
         new Thread(task, "campus-login").start();
     }
 
+    // Build main sidebar shell and load the role-specific dashboard FXML
     private void dashboard() {
         String role = str(user, "role");
         String name = str(user, "full_name");
@@ -291,6 +293,7 @@ public class ClientApp extends Application {
         return UiIcons.courses("#e2eee6");
     }
 
+    // Poll unread notification and chat counts in the background for sidebar badges
     private void startUnreadPoller() {
         stopUnreadPoller();
         Runnable poll = () -> {
@@ -383,6 +386,7 @@ public class ClientApp extends Application {
         adminTabs();
     }
 
+    // Build Student dashboard tabs (catalog, enrolled courses, grades, profile, reports, chat, notifications)
     private void studentTabs() {
         Tab coursesTab = tab("Course catalog");
         Tab myCoursesTab = tab("My courses");
@@ -636,6 +640,7 @@ public class ClientApp extends Application {
         tabs.getTabs().addAll(coursesTab, myCoursesTab, gradesTab, profileTab, reportsTab, buildChatTab(), buildNotificationsTab("STUDENT"));
     }
 
+    // Build Instructor dashboard tabs (assigned courses, per-course grading, reports, chat, notifications)
     private void instructorTabs() {
         Tab assignedTab = tab("Assigned courses");
         Tab classesTab = tab("Class list & grades");
@@ -861,6 +866,7 @@ public class ClientApp extends Application {
         tabs.getTabs().addAll(assignedTab, classesTab, reportsTab, buildChatTab(), buildNotificationsTab("INSTRUCTOR"));
     }
 
+    // Build Admin dashboard tabs (people + live sessions, courses, reports, audit log, notifications)
     private void adminTabs() {
         Tab usersTab = tab("People");
         Tab coursesTab = tab("Courses");
@@ -1089,6 +1095,7 @@ public class ClientApp extends Application {
         tabs.getTabs().addAll(usersTab, coursesTab, reportsTab, buildAuditLogTab(), buildNotificationsTab("ADMIN"));
     }
 
+    // Build Student-Instructor private chat tab with conversation list and live message thread
     private Tab buildChatTab() {
         Tab tab = tab("Chat");
         VBox root = page("Messages", "Private messaging with instructors and students from your active courses.");
@@ -1349,6 +1356,7 @@ public class ClientApp extends Application {
         return tab;
     }
 
+    // Build role-aware notifications feed with unread filtering and quick navigation
     private Tab buildNotificationsTab(String role) {
         Tab tab = tab("Notifications");
         VBox root = page("Notifications", "Updates when grades are published, course details change, or messages arrive.");
@@ -1534,6 +1542,7 @@ public class ClientApp extends Application {
         }
     }
 
+    // Build Admin-only chronological audit timeline with filters and pagination
     private Tab buildAuditLogTab() {
         Tab tab = tab("Audit Log");
         VBox av = page("Audit Log", "Chronological timeline of administrative actions across all administrators.");
@@ -1744,6 +1753,7 @@ public class ClientApp extends Application {
         }
     }
 
+    // Build role-scoped reports tab with live filtering and async PDF/CSV export
     private Tab buildReportsTab(String heading, String subheading, List<ReportOption> options) {
         Tab tab = tab("Reports");
         VBox rv = page(heading, subheading);
@@ -2325,6 +2335,7 @@ public class ClientApp extends Application {
         col.setMaxWidth(Double.MAX_VALUE);
     }
 
+    // Proportionally size table columns to fit their longest header or cell text
     private static void autoFitTableColumns(
             TableView<Map<String, Object>> table,
             List<String> keys,
@@ -2335,14 +2346,15 @@ public class ClientApp extends Application {
         int colCount = Math.min(keys.size(), table.getColumns().size());
         double[] desired = new double[colCount];
         double totalDesired = 0.0;
-        int sampleLimit = Math.min(rows == null ? 0 : rows.size(), 80);
+        List<Map<String, Object>> safeRows = rows == null ? List.of() : rows;
+        int sampleLimit = Math.min(safeRows.size(), 80);
 
         for (int i = 0; i < colCount; i++) {
             String key = keys.get(i);
             String header = Objects.toString(table.getColumns().get(i).getText(), "");
             int maxChars = header.length();
             for (int r = 0; r < sampleLimit; r++) {
-                Map<String, Object> row = rows.get(r);
+                Map<String, Object> row = safeRows.get(r);
                 if (row != null) {
                     int len = Objects.toString(row.get(key), "").length();
                     if (len > maxChars) {

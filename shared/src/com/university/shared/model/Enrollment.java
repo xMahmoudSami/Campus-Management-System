@@ -1,5 +1,6 @@
 package com.university.shared.model;
 
+// Shared course enrollment DTO
 public record Enrollment(
         int enrollmentId,
         int studentId,

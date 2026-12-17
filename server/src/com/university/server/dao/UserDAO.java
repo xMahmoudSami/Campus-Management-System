@@ -15,7 +15,9 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
+// Manages user authentication, profiles, password updates, and Admin user CRUD with audit logging
 public class UserDAO {
+    // Look up user by username and verify password hash
     public Map<String, Object> authenticate(String username, String password) throws SQLException {
         String q = "SELECT u.user_id, u.username, u.password_hash, u.full_name, u.email, u.role, "
                 + "s.student_id, s.department AS student_department, s.academic_year, "
@@ -96,6 +98,7 @@ public class UserDAO {
         updatePassword(userId, username, newPassword, null);
     }
 
+    // Hash and update the authenticated user's password inside a transaction
     public void updatePassword(int userId, String username, String newPassword, Map<String, Object> actor)
             throws SQLException {
         if (userId < 1 || username == null || username.isBlank()) {
@@ -160,6 +163,7 @@ public class UserDAO {
         manage(operation, d, null);
     }
 
+    // Create, update, or delete a student/instructor account with transactional audit logging
     public void manage(String operation, Map<String, Object> d, Map<String, Object> actor) throws SQLException {
         String role = str(d, "role").toUpperCase(Locale.ROOT);
         if (!Set.of("STUDENT", "INSTRUCTOR").contains(role)) {

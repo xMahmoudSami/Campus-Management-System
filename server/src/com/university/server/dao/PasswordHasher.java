@@ -19,6 +19,7 @@ public final class PasswordHasher {
 
     private PasswordHasher() {}
 
+    // Reject empty inputs or passwords exceeding BCrypt's 72-byte UTF-8 limit
     public static void validateForHashing(String password) {
         if (password == null || password.isEmpty()) {
             throw new IllegalArgumentException("Password must not be empty.");
@@ -31,11 +32,13 @@ public final class PasswordHasher {
         }
     }
 
+    // Hash password with BCrypt after byte-length validation
     public static String hash(String password) {
         validateForHashing(password);
         return BCrypt.hashpw(password, BCrypt.gensalt(BCRYPT_COST));
     }
 
+    // Verify plaintext password against stored BCrypt or legacy PBKDF2 hash
     public static boolean verify(String password, String encoded) {
         if (password == null || password.isEmpty() || encoded == null || encoded.isBlank()) {
             return false;
@@ -69,6 +72,7 @@ public final class PasswordHasher {
         }
     }
 
+    // Derive PBKDF2-HMAC-SHA256 key for legacy hash verification
     private static byte[] derivePbkdf2(String password, byte[] salt, int rounds)
             throws GeneralSecurityException {
         PBEKeySpec spec = new PBEKeySpec(password.toCharArray(), salt, rounds, 256);

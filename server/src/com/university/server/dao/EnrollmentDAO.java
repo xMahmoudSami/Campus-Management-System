@@ -7,7 +7,9 @@ import java.sql.SQLException;
 import java.util.List;
 import java.util.Map;
 
+// Manages student course registrations, drops, and roster queries
 public class EnrollmentDAO {
+    // Register a student in a course inside a capacity-locked transaction
     public synchronized void register(int studentId, int courseId) throws SQLException {
         try (Connection c = DatabaseConnection.open()) {
             c.setAutoCommit(false);
@@ -66,6 +68,7 @@ public class EnrollmentDAO {
         }
     }
 
+    // Mark an active enrollment as DROPPED
     public synchronized void drop(int studentId, int courseId) throws SQLException {
         String sql = "UPDATE Enrollments SET status = 'DROPPED' WHERE student_id = ? AND course_id = ? AND status = 'ACTIVE'";
         try (Connection c = DatabaseConnection.open();
@@ -78,6 +81,7 @@ public class EnrollmentDAO {
         }
     }
 
+    // Fetch active courses and grades for a student
     public List<Map<String, Object>> myCourses(int studentId) throws SQLException {
         String q = "SELECT e.enrollment_id, e.student_id, e.course_id, e.enrollment_date, e.status, "
                 + "c.course_name, c.description, c.capacity, u.full_name instructor_name, g.grade, g.remarks "
@@ -97,6 +101,7 @@ public class EnrollmentDAO {
         }
     }
 
+    // Fetch active enrolled students and grades for a course
     public List<Map<String, Object>> classList(int courseId) throws SQLException {
         String q = "SELECT e.enrollment_id, e.student_id, u.full_name, u.email, s.department, "
                 + "s.academic_year, g.grade, g.remarks "

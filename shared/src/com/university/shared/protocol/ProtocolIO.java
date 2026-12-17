@@ -12,6 +12,7 @@ public final class ProtocolIO {
 
     private ProtocolIO() {}
 
+    // Write 4-byte length prefix followed by UTF-8 message bytes
     public static void write(DataOutputStream out, String message) throws IOException {
         Objects.requireNonNull(out, "out");
         Objects.requireNonNull(message, "message");
@@ -26,6 +27,7 @@ public final class ProtocolIO {
         out.flush();
     }
 
+    // Read 4-byte length prefix and exact UTF-8 payload bytes
     public static String read(DataInputStream in) throws IOException {
         Objects.requireNonNull(in, "in");
 

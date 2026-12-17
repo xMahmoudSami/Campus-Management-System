@@ -9,7 +9,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
+// Handles grade persistence and transactional GRADE_PUBLISHED notifications
 public class GradeDAO {
+    // Save or update a student's grade and notify the student if grade/remarks changed
     public void save(int enrollmentId, String grade, String remarks) throws SQLException {
         String lookup = "SELECT s.user_id AS student_user_id, c.course_id, c.course_name, "
                 + "g.grade AS old_grade, g.remarks AS old_remarks "
@@ -80,6 +82,7 @@ public class GradeDAO {
         }
     }
 
+    // Fetch published grades and schedules for a student
     public List<Map<String, Object>> grades(int studentId) throws SQLException {
         String q = "SELECT e.enrollment_id, e.course_id, e.status, c.course_name, c.schedule, "
                 + "iu.full_name instructor_name, e.enrollment_date, g.grade, g.remarks "
@@ -99,6 +102,7 @@ public class GradeDAO {
         }
     }
 
+    // Fetch university-wide enrollment and capacity summary counts
     public Map<String, Object> reports() throws SQLException {
         String q = "SELECT c.course_id, c.course_name, c.capacity, "
                 + "COUNT(CASE WHEN e.status = 'ACTIVE' THEN 1 END) enrolled_count, "

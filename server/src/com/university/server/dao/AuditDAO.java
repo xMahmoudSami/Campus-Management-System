@@ -29,6 +29,7 @@ public class AuditDAO {
             "password", "newpassword", "password_hash", "token", "secret", "keystore", "truststore"
     );
 
+    // Insert an audit event within the caller's active database transaction
     public static void record(
             Connection c,
             Map<String, Object> actor,
@@ -82,6 +83,7 @@ public class AuditDAO {
         }
     }
 
+    // Query paginated, filtered audit events newest-first (ADMIN only)
     public Map<String, Object> query(Map<String, Object> filters) throws SQLException {
         int limit = clamp(UserDAO.num(filters, "limit", 25), 1, 100);
         int offset = Math.max(0, UserDAO.num(filters, "offset", 0));
@@ -219,6 +221,7 @@ public class AuditDAO {
         return s.length() <= max ? s : s.substring(0, max);
     }
 
+    // Serialize safe metadata keys to JSON while stripping any sensitive fields
     static String toSafeJson(Map<String, Object> metadata) {
         if (metadata == null || metadata.isEmpty()) {
             return null;

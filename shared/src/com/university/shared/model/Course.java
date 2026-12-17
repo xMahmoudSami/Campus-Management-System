@@ -1,5 +1,6 @@
 package com.university.shared.model;
 
+// Shared course catalog DTO
 public record Course(
         int courseId,
         String courseName,

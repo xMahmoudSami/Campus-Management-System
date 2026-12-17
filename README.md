@@ -17,21 +17,28 @@ The **Smart University Management System** provides a desktop interface for univ
 ## 2. Main Features and Supported User Roles
 
 ### Student
-- Sign in and sign out with input validation.
+- Sign in and sign out with input validation and self-service password change.
 - View and update permitted profile details (`full_name`, `email`, `department`, `academic_year`).
-- Browse, search (by keyword), and filter (by department) available courses, including description, schedule, instructor, and remaining seats.
+- Browse, search (by keyword), and filter (by department, instructor, and seat availability) available courses, including description, schedule, instructor, and remaining seats.
 - Register for or drop courses with duplicate-enrollment and capacity enforcement.
 - View enrolled courses, grades, and instructor remarks.
+- Generate, filter, and export personal academic & enrollment reports to branded **PDF** or **CSV**.
+- Private **In-App Chat** with instructors teaching the student's active courses.
+- **Notifications** for published grades, course updates, and incoming chat messages.
 
 ### Instructor
-- View assigned courses and enrollment counts.
-- View class lists of enrolled students per assigned course.
-- Enter and update student grades (1–5 characters) and remarks (up to 255 characters).
+- View assigned courses and filter enrolled students per course by keyword, department, or grade status.
+- Assign and update student grades (via dropdown or 1–5 character input) and remarks independently per `(course, student)` enrollment.
+- Generate, filter, and export assigned-course and class-roster reports to **PDF** or **CSV**.
+- Private **In-App Chat** with students enrolled in the instructor's assigned courses.
+- **Notifications** for course assignments and incoming chat messages.
 
 ### Administrator
-- Create, edit, and delete `STUDENT` and `INSTRUCTOR` accounts.
+- Create, edit, and delete `STUDENT` and `INSTRUCTOR` accounts, and monitor **Currently Connected Users** with live session counts.
 - Create, edit, and delete courses; set capacities (cannot be lowered below active enrollments); set schedules; and assign instructors.
-- View system-wide registration summaries and course seat reports.
+- Generate, filter, and export university-wide enrollment, user directory, and course catalog reports to **PDF** or **CSV**.
+- View the append-only chronological **Audit Log** timeline across all administrators with keyword, admin, action, entity, and date-range filters.
+- **Notifications** feed (chat remains restricted to Student–Instructor participants).
 
 ---
 
@@ -39,7 +46,8 @@ The **Smart University Management System** provides a desktop interface for univ
 
 - **Language:** Java (compiled targeting **Java 17** via `<maven.compiler.release>17</maven.compiler.release>`; verified on **JDK 25.0.2**)
 - **Build System:** Apache Maven (**3.9.16**, multi-module reactor)
-- **GUI:** JavaFX **21.0.6** (`javafx-controls`, `javafx-fxml`) + FXML + CSS
+- **GUI:** JavaFX **21.0.6** (`javafx-controls`, `javafx-fxml`) + FXML + CSS + inline SVG icons (`UiIcons`)
+- **PDF & CSV Export:** `com.github.librepdf:openpdf:1.3.30` (multi-page branded PDF with Unicode/Arabic support) + UTF-8 BOM RFC 4180 CSV
 - **Networking & Security:** Java Standard `javax.net.ssl` (**TLSv1.3 / TLSv1.2**), TCP `SSLServerSocket` / `SSLSocket`, `DataInputStream` / `DataOutputStream`
 - **Password Hashing:** `org.mindrot:jbcrypt:0.4` (**BCrypt**, cost factor **12**) + legacy `{PBKDF2}` verification
 - **Database:** MySQL **8.0+** with `com.mysql:mysql-connector-j:8.4.0` (JDBC `PreparedStatement` + transactions)
@@ -92,9 +100,11 @@ Campus-Management-System/
 ├── stop.ps1                                 # Stops only the managed ServerMain process (leaves MySQL running)
 │
 ├── database/
-│   ├── schema.sql                           # DDL: creates university_db and all 6 tables with PKs, FKs, constraints
+│   ├── schema.sql                           # DDL: creates university_db and all 10 tables with PKs, FKs, indexes
 │   ├── seed.sql                             # Sample DML (10 users with placeholder hashes, courses, enrollments, grades)
-│   └── migration_add_course_schedule.sql    # Additive migration adding Courses.schedule VARCHAR(255) NULL
+│   ├── migration_add_course_schedule.sql    # Additive migration adding Courses.schedule VARCHAR(255) NULL
+│   ├── migration_add_audit_logs.sql         # Additive migration creating AuditLogs table
+│   └── migration_add_chat_and_notifications.sql # Additive migration creating Conversations, Messages, Notifications
 │
 ├── shared/
 │   ├── pom.xml
@@ -103,7 +113,7 @@ Campus-Management-System/
 │       │   ├── User.java, Student.java, Instructor.java
 │       │   └── Course.java, Enrollment.java, Grade.java
 │       └── protocol/
-│           ├── ActionType.java              # Enum of all 16 supported protocol operations
+│           ├── ActionType.java              # Enum of all 27 supported protocol operations
 │           ├── Request.java                 # Client request record (action, userId, token, payload)
 │           ├── Response.java                # Server response record (success, message, data)
 │           ├── ProtocolIO.java              # 4-byte length-prefixed UTF-8 framing (max 16 MiB)
@@ -116,37 +126,45 @@ Campus-Management-System/
 │   │   ├── ServerMain.java                  # Server entry point (DB check, ThreadPoolExecutor, SSLServerSocket)
 │   │   ├── network/ClientHandler.java       # Per-client Runnable dispatcher, auth & role enforcement
 │   │   ├── service/
-│   │   │   ├── AuthService.java             # ConcurrentHashMap token sessions
+│   │   │   ├── AuthService.java             # ConcurrentHashMap token sessions + live connected users tracking
 │   │   │   ├── CourseService.java           # Course queries, class lists, grade validation
 │   │   │   ├── EnrollmentService.java       # Per-course lock synchronization for register/drop
-│   │   │   ├── AdminService.java            # Admin user, course, and report orchestration
+│   │   │   ├── AdminService.java            # Admin user, course, report, and audit log orchestration
+│   │   │   ├── ReportService.java           # Role-scoped report builder sorted by ID
+│   │   │   ├── ChatService.java             # Student-instructor private messaging facade
+│   │   │   ├── NotificationService.java     # User-scoped notifications facade
 │   │   │   └── CourseCapacityPolicy.java    # Ensures capacity >= 1 and capacity >= active enrollments
 │   │   └── dao/
 │   │       ├── DatabaseConnection.java      # JDBC connection factory (env vars -> application.properties -> defaults)
 │   │       ├── PasswordHasher.java          # Centralized BCrypt (cost 12) + legacy {PBKDF2} verifier
-│   │       ├── UserDAO.java                 # Auth, student profile, and admin user CRUD
-│   │       ├── CourseDAO.java               # Course listing, filtering, CRUD, instructor lookup
+│   │       ├── UserDAO.java                 # Auth, profile, password update, and audited admin user CRUD
+│   │       ├── CourseDAO.java               # Course CRUD, audit logging, and course-update notifications
 │   │       ├── EnrollmentDAO.java           # Transactional register/drop with FOR UPDATE capacity checks
-│   │       └── GradeDAO.java                # Grade upsert, student grade view, admin enrollment reports
-│   └── test/com/university/server/
-│       ├── dao/PasswordHasherTest.java      # 8 tests: BCrypt, salts, UTF-8/72-byte limits, PBKDF2, UserDAO
-│       ├── network/TlsTransportTest.java    # 2 tests: TLS 1.3/1.2, dual clients, untrusted cert rejection
-│       └── service/CourseCapacityPolicyTest.java # 4 tests: capacity bounds & concurrent last-seat lock
+│   │       ├── GradeDAO.java                # Transactional grade upsert + GRADE_PUBLISHED notifications
+│   │       ├── AuditDAO.java                # Append-only administrative audit log persistence & queries
+│   │       ├── ChatDAO.java                 # Academic-relationship-enforced conversations & messages
+│   │       └── NotificationDAO.java         # Transactional notification creation, querying, and read state
+│   └── test/com/university/server/          # 30 JUnit 5 tests (Auth, TLS, Audit, Reports, Chat, Notifications)
 │
 └── client/
     ├── pom.xml
-    └── src/
-        ├── com/university/client/
-        │   ├── ClientApp.java               # JavaFX Application entry point & role-based workspace builder
-        │   ├── network/ServerConnection.java# Thread-safe SSLSocket client wrapper
-        │   └── controller/
-        │       ├── LoginController.java
-        │       ├── StudentDashboardController.java
-        │       ├── InstructorDashboardController.java
-        │       └── AdminDashboardController.java
-        └── main/resources/com/university/client/view/
-            ├── login.fxml, student_dashboard.fxml, instructor_dashboard.fxml, admin_dashboard.fxml
-            └── styles.css
+    ├── src/
+    │   ├── com/university/client/
+    │   │   ├── ClientApp.java               # JavaFX Application entry point & role-based workspace builder
+    │   │   ├── UiIcons.java                 # Lightweight inline SVG icon factory
+    │   │   ├── model/
+    │   │   │   ├── TableFilter.java         # Client-side multi-criteria table filtering helpers
+    │   │   │   └── ReportExporter.java      # Branded multi-page PDF (OpenPDF) & UTF-8 BOM CSV exporter
+    │   │   ├── network/ServerConnection.java# Thread-safe SSLSocket client wrapper
+    │   │   └── controller/
+    │   │       ├── LoginController.java
+    │   │       ├── StudentDashboardController.java
+    │   │       ├── InstructorDashboardController.java
+    │   │       └── AdminDashboardController.java
+    │   └── main/resources/com/university/client/view/
+    │       ├── login.fxml, student_dashboard.fxml, instructor_dashboard.fxml, admin_dashboard.fxml
+    │       └── styles.css
+    └── test/com/university/client/          # 7 JUnit 5 tests (ReportExporterTest, TableFilterTest)
 ```
 
 ---
@@ -177,7 +195,7 @@ The server connects to MySQL using `DatabaseConnection.java` with the following 
    mysql -u root -p < database\schema.sql
    mysql -u root -p university_db < database\seed.sql
    ```
-   *(If you previously initialized `university_db` from an older schema without `Courses.schedule`, run `database\migration_add_course_schedule.sql` once instead of recreating the database.)*
+   *(If upgrading an existing `university_db` created before the bonus features, apply `database\migration_add_course_schedule.sql`, `database\migration_add_audit_logs.sql`, and `database\migration_add_chat_and_notifications.sql` instead of recreating the database.)*
 3. Copy `application.properties.example` to `application.properties` and set your own local MySQL credentials:
    ```powershell
    Copy-Item .\application.properties.example .\application.properties
@@ -269,8 +287,13 @@ The generated certificate is valid for **365 days**. Before expiration—or when
 | `GET_CLASS_LIST` | `INSTRUCTOR` | Lists active enrolled students for an assigned course |
 | `UPDATE_GRADE` | `INSTRUCTOR` | Inserts/updates grade and remarks inside a transaction |
 | `MANAGE_USER` | `ADMIN` | Operations `LIST_USERS`, `INSTRUCTORS`, `ADD`, `EDIT`, `DELETE` |
-| `ADD_COURSE` / `UPDATE_COURSE` / `DELETE_COURSE` | `ADMIN` | Creates, updates (with capacity policy check), or deletes courses |
+| `ADD_COURSE` / `UPDATE_COURSE` / `DELETE_COURSE` | `ADMIN` | Creates, updates (with capacity policy check + notifications), or deletes courses |
 | `GET_REPORTS` | `ADMIN` | Returns student count, active enrollment count, and per-course seat summary |
+| `GET_ROLE_REPORT` | All (role-scoped) | Builds role-scoped report payload sorted by ID for preview and PDF/CSV export |
+| `GET_CONNECTED_USERS` | `ADMIN` | Lists currently connected users with session counts and timestamps |
+| `GET_AUDIT_LOGS` | `ADMIN` | Queries paginated, filtered append-only administrative audit events |
+| `GET_CHAT_CONVERSATIONS` / `GET_CHAT_MESSAGES` / `SEND_CHAT_MESSAGE` | `STUDENT`, `INSTRUCTOR` | Course-relationship-enforced private messaging and read-state updates |
+| `GET_NOTIFICATIONS` / `GET_UNREAD_COUNTS` / `MARK_NOTIFICATION_READ` / `MARK_ALL_NOTIFICATIONS_READ` | All (self-scoped) | Lists user notifications, polls unread counts, and marks items read |
 
 ---
 
@@ -333,10 +356,19 @@ Run tests only:
 mvn -o test
 ```
 
-Current test suites (`server/test`):
-- `PasswordHasherTest` (8 tests): BCrypt hashing/verification, salted uniqueness, space/non-ASCII preservation, 72-byte UTF-8 boundary, malformed/truncated hashes, legacy `{PBKDF2}` compatibility, `UserDAO` role validation.
-- `TlsTransportTest` (2 tests): TLS 1.3/1.2 encrypted frame exchange, simultaneous dual clients, untrusted certificate rejection (`SSLHandshakeException`), fail-closed missing keystore/truststore checks.
-- `CourseCapacityPolicyTest` (4 tests): capacity validation and concurrent 2-thread last-seat registration lock.
+Current test suites (**37 tests total**):
+- **`server/test` (30 tests)**:
+  - `PasswordHasherTest` (8 tests): BCrypt hashing/verification, salted uniqueness, space/non-ASCII preservation, 72-byte UTF-8 boundary, malformed/truncated hashes, legacy `{PBKDF2}` compatibility, `UserDAO` role validation.
+  - `PasswordChangeTest` (3 tests): authenticated self-service password change across all 3 roles and session identity enforcement over TLS.
+  - `TlsTransportTest` (2 tests): TLS 1.3/1.2 encrypted frame exchange, simultaneous dual clients, untrusted certificate rejection (`SSLHandshakeException`), fail-closed missing keystore/truststore checks.
+  - `CourseCapacityPolicyTest` (4 tests): capacity validation and concurrent 2-thread last-seat registration lock.
+  - `ReportServiceTest` (5 tests): role-scoped report payloads, cross-role rejection, empty datasets, and no secret leakage.
+  - `ConnectedUsersTest` (3 tests): login/logout lifecycle, socket-drop pruning, multi-session counting, and thread safety.
+  - `AuditLogTest` (3 tests): metadata secret stripping, append-only DAO enforcement, and admin-only TLS authorization.
+  - `ChatAndNotificationTest` (2 tests): message validation, active-course chat authorization, admin exclusion, and notification ownership over TLS.
+- **`client/test` (7 tests)**:
+  - `ReportExporterTest` (3 tests): multi-page branded PDF generation with Arabic/Unicode, UTF-8 BOM CSV escaping, and empty-payload rejection.
+  - `TableFilterTest` (4 tests): keyword, exact/unassigned, seat availability, and grade-status filtering.
 
 ---
 

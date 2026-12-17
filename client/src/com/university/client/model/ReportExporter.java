@@ -44,6 +44,7 @@ public final class ReportExporter {
 
     private ReportExporter() {}
 
+    // Export rows to a UTF-8 BOM CSV file using RFC 4180 escaping
     public static void exportCsv(
             Path target,
             List<String> keys,
@@ -97,6 +98,7 @@ public final class ReportExporter {
         return "\"" + value.replace("\"", "\"\"") + "\"";
     }
 
+    // Export report metadata, summary metrics, and repeating-header table to a branded PDF
     public static void exportPdf(
             Path target,
             Map<String, Object> reportData,
@@ -449,6 +451,7 @@ public final class ReportExporter {
         return false;
     }
 
+    // Load embedded Unicode TTF fonts (supporting Latin & Arabic) with Helvetica fallback
     private static FontBundle loadFonts() {
         BaseFont regular = tryLoadUnicodeFont(
                 "C:\\Windows\\Fonts\\arial.ttf",
@@ -522,6 +525,7 @@ public final class ReportExporter {
         }
     }
 
+    // Draws running Campus header and Page X of Y footer on every PDF page
     private static final class HeaderFooterEvent extends PdfPageEventHelper {
         private final String reportTitle;
         private final FontBundle fonts;

@@ -7,6 +7,7 @@ import javafx.scene.control.Label;
 import javafx.scene.control.PasswordField;
 import javafx.scene.control.TextField;
 
+// FXML controller for the login screen
 public final class LoginController {
     private final ClientApp app;
     @FXML private TextField username;
@@ -16,6 +17,7 @@ public final class LoginController {
 
     public LoginController(ClientApp app) { this.app = app; }
 
+    // Forward sign-in submission to ClientApp
     @FXML
     public void submit() {
         app.submitLogin(username.getText(), password.getText(), status, signIn);

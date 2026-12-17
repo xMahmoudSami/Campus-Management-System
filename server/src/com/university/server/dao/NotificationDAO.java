@@ -21,6 +21,7 @@ public class NotificationDAO {
     private static final DateTimeFormatter TS_FMT =
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss").withZone(ZoneId.systemDefault());
 
+    // Create a notification inside an existing transaction (deduplicating unread chat alerts)
     public static void create(
             Connection c,
             int recipientUserId,
@@ -85,6 +86,7 @@ public class NotificationDAO {
         }
     }
 
+    // Clear unread chat notifications when the recipient opens the conversation
     public static void markConversationNotificationsRead(Connection c, int recipientUserId, long conversationId)
             throws SQLException {
         if (c == null || recipientUserId < 1 || conversationId < 1) {
@@ -100,6 +102,7 @@ public class NotificationDAO {
         }
     }
 
+    // Return newest-first paginated notifications scoped to recipientUserId
     public Map<String, Object> listForUser(int userId, int limit, int offset) throws SQLException {
         int safeLimit = Math.max(1, Math.min(100, limit));
         int safeOffset = Math.max(0, offset);
@@ -173,6 +176,7 @@ public class NotificationDAO {
         }
     }
 
+    // Mark a single notification read only if owned by userId
     public void markRead(int userId, long notificationId) throws SQLException {
         if (notificationId < 1) {
             throw new SQLException("Choose a valid notification");

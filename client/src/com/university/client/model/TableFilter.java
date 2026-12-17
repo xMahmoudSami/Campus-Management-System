@@ -21,6 +21,7 @@ public final class TableFilter {
 
     private TableFilter() {}
 
+    // Return true if any specified field contains the case-insensitive keyword
     public static boolean matchesKeyword(Map<String, Object> row, String keyword, String... keys) {
         if (row == null) {
             return false;
@@ -38,6 +39,7 @@ public final class TableFilter {
         return false;
     }
 
+    // Return true when the row field matches the selected dropdown option (or All)
     public static boolean matchesExactOrAll(Map<String, Object> row, String key, String selected) {
         if (selected == null || selected.isBlank() || ALL.equals(selected)) {
             return true;
@@ -49,6 +51,7 @@ public final class TableFilter {
         return actual.equalsIgnoreCase(selected.trim());
     }
 
+    // Filter courses by available-seats or full status
     public static boolean matchesAvailability(
             Map<String, Object> row,
             String seatsKey,

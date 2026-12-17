@@ -22,6 +22,7 @@ public final class DatabaseConnection {
 
     private DatabaseConnection() {}
 
+    // Open a new MySQL connection using resolved configuration
     public static Connection open() throws SQLException {
         Properties fileProps = loadPropertiesFile();
         String url = resolve("UNIVERSITY_DB_URL", "db.url", fileProps, DEFAULT_URL);
@@ -40,6 +41,7 @@ public final class DatabaseConnection {
         return DriverManager.getConnection(url, user, pass);
     }
 
+    // Resolve setting from env var, then properties file, then default
     private static String resolve(String envKey, String propKey, Properties fileProps, String fallback) {
         String envVal = System.getenv(envKey);
         if (envVal != null && !envVal.isBlank()) {
@@ -52,6 +54,7 @@ public final class DatabaseConnection {
         return fallback;
     }
 
+    // Load application.properties from working directory or server/
     private static Properties loadPropertiesFile() {
         Properties props = new Properties();
         for (Path candidate : List.of(Path.of("application.properties"), Path.of("server", "application.properties"))) {

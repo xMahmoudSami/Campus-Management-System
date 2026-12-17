@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
+// Manages course catalog queries, Admin CRUD, audit logging, and course-update notifications
 public class CourseDAO {
     private static final String LIST =
             "SELECT c.course_id, c.course_name, c.description, c.schedule, c.capacity, "
@@ -62,6 +63,7 @@ public class CourseDAO {
         save(op, d, null);
     }
 
+    // Create, update, or delete a course inside a transaction with audit logging and notifications
     public void save(String op, Map<String, Object> d, Map<String, Object> actor) throws SQLException {
         String adminLabel = actor == null ? "Admin"
                 : (UserDAO.str(actor, "full_name").isBlank() ? UserDAO.str(actor, "username") : UserDAO.str(actor, "full_name"));
@@ -285,6 +287,7 @@ public class CourseDAO {
         return String.join(", ", changed);
     }
 
+    // Notify active enrolled students (and newly assigned instructor) of course changes
     private static void notifyCourseUpdated(
             Connection c,
             int courseId,

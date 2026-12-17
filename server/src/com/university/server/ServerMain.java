@@ -14,15 +14,19 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
+// Entry point for the multi-threaded TLS TCP server
 public class ServerMain {
     public static void main(String[] args) throws Exception {
+        // Load port and idle timeout settings
         int port = Integer.parseInt(System.getenv().getOrDefault("UNIVERSITY_PORT", "5050"));
         int idleTimeoutMs = Integer.parseInt(System.getenv().getOrDefault("UNIVERSITY_CLIENT_IDLE_TIMEOUT_MS", "1800000"));
         if (idleTimeoutMs < 1) throw new IllegalArgumentException("UNIVERSITY_CLIENT_IDLE_TIMEOUT_MS must be positive");
+        // Verify MySQL connectivity before accepting client connections
         try (Connection connection = DatabaseConnection.open()) {
             System.out.println("Database connection ready (" + connection.getCatalog() + ").");
         }
 
+        // Start worker pool and TLS accept loop
         ExecutorService pool = createWorkerPool();
         AuthService auth = new AuthService();
         try (SSLServerSocket server = TlsConfig.createServerSocket(port)) {
@@ -46,11 +50,13 @@ public class ServerMain {
         }
     }
 
+    // Bounded worker pool to handle concurrent client sockets safely
     private static ExecutorService createWorkerPool() {
         return new ThreadPoolExecutor(4, 32, 60, TimeUnit.SECONDS,
                 new ArrayBlockingQueue<>(256), new ThreadPoolExecutor.AbortPolicy());
     }
 
+    // Close socket ignoring cleanup errors
     private static void closeQuietly(Socket socket) {
         try { socket.close(); } catch (IOException ignored) { }
     }

@@ -38,6 +38,7 @@ public class ServerConnection implements AutoCloseable {
         out = new DataOutputStream(new BufferedOutputStream(socket.getOutputStream()));
     }
 
+    // Send a framed request over TLS and capture session token/userId on LOGIN
     public synchronized Response send(ActionType action, Map<String, Object> payload) throws IOException {
         ProtocolCodec.write(out, new Request(action, userId, token, payload));
         Response r = ProtocolCodec.read(in, Response.class);
@@ -68,6 +69,7 @@ public class ServerConnection implements AutoCloseable {
         return userId;
     }
 
+    // Close underlying TLS socket quietly
     @Override
     public void close() {
         try {

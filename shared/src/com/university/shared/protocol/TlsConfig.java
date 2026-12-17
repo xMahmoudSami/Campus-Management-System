@@ -26,6 +26,7 @@ public final class TlsConfig {
 
     private TlsConfig() {}
 
+    // Create server SSLServerSocket bound to port using configured keystore
     public static SSLServerSocket createServerSocket(int port) throws IOException {
         Properties props = loadPropertiesFile();
         String keystorePath = requireSetting("university.tls.keystore", "UNIVERSITY_TLS_KEYSTORE", "tls.keystore", props);
@@ -38,6 +39,7 @@ public final class TlsConfig {
         return serverSocket;
     }
 
+    // Create client SSLSocket with HTTPS hostname verification and TLS 1.3/1.2
     public static SSLSocket createClientSocket() throws IOException {
         Properties props = loadPropertiesFile();
         String truststorePath = requireSetting("university.tls.truststore", "UNIVERSITY_TLS_TRUSTSTORE", "tls.truststore", props);
@@ -53,6 +55,7 @@ public final class TlsConfig {
         return socket;
     }
 
+    // Build server SSLContext from PKCS12 keystore and wipe password arrays
     public static SSLContext buildServerContext(Path keystorePath, char[] storePassword, char[] keyPassword)
             throws IOException {
         try {
@@ -70,6 +73,7 @@ public final class TlsConfig {
         }
     }
 
+    // Build client SSLContext from PKCS12 truststore and wipe password array
     public static SSLContext buildClientContext(Path truststorePath, char[] truststorePassword)
             throws IOException {
         try {
@@ -86,6 +90,7 @@ public final class TlsConfig {
         }
     }
 
+    // Filter runtime-supported protocols down to TLS 1.3 / 1.2
     public static String[] enabledProtocols(SSLContext context) throws IOException {
         List<String> supported = List.of(context.getSupportedSSLParameters().getProtocols());
         List<String> selected = new ArrayList<>();

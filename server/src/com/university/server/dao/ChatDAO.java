@@ -24,6 +24,7 @@ public class ChatDAO {
     private static final DateTimeFormatter TS_FMT =
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss").withZone(ZoneId.systemDefault());
 
+    // List eligible course counterparts, shared courses, last message preview, and unread counts
     public Map<String, Object> listConversations(int userId, String role) throws SQLException {
         String normalizedRole = normalizeParticipantRole(role);
         String sql;
@@ -100,6 +101,7 @@ public class ChatDAO {
         }
     }
 
+    // Fetch paginated messages for an authorized conversation and mark incoming messages read
     public Map<String, Object> getMessages(
             int userId,
             String role,
@@ -184,6 +186,7 @@ public class ChatDAO {
         }
     }
 
+    // Validate, persist, and notify recipient of a new message within one transaction
     public Map<String, Object> sendMessage(
             int senderUserId,
             String senderRole,
@@ -336,6 +339,7 @@ public class ChatDAO {
         }
     }
 
+    // Ensure sender and recipient share an active course enrollment
     private boolean hasAcademicRelationship(Connection c, int studentUserId, int instructorUserId) throws SQLException {
         String sql = "SELECT 1 "
                 + "FROM Enrollments e "

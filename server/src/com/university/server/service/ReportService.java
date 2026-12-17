@@ -37,6 +37,7 @@ public class ReportService {
         this.gradeDao = gradeDao;
     }
 
+    // Route report request to the caller's role-specific builder
     public Map<String, Object> buildReport(Map<String, Object> sessionUser, String rawReportType) throws SQLException {
         if (sessionUser == null) {
             throw new SQLException("Session expired. Please sign in again.");
@@ -64,6 +65,7 @@ public class ReportService {
         };
     }
 
+    // Build student-scoped academic or enrollment report
     private Map<String, Object> buildStudentReport(Map<String, Object> sessionUser, String type) throws SQLException {
         if (!"STUDENT_ACADEMIC".equals(type) && !"STUDENT_ENROLLMENTS".equals(type)) {
             throw new SQLException("This report is not permitted for your role");
@@ -120,6 +122,7 @@ public class ReportService {
         );
     }
 
+    // Build instructor-scoped courses or class roster report
     private Map<String, Object> buildInstructorReport(Map<String, Object> sessionUser, String type) throws SQLException {
         if (!"INSTRUCTOR_COURSES".equals(type) && !"INSTRUCTOR_ROSTER".equals(type)) {
             throw new SQLException("This report is not permitted for your role");
@@ -187,6 +190,7 @@ public class ReportService {
         );
     }
 
+    // Build system-wide administrative report (ADMIN only)
     private Map<String, Object> buildAdminReport(Map<String, Object> sessionUser, String type) throws SQLException {
         if (!"ADMIN_ENROLLMENT_SUMMARY".equals(type)
                 && !"ADMIN_USER_DIRECTORY".equals(type)
@@ -282,6 +286,7 @@ public class ReportService {
         return out;
     }
 
+    // Project allowed keys and sort ascending by ID when an ID column is present
     private static List<Map<String, Object>> projectRows(List<Map<String, Object>> source, List<String> allowedKeys) {
         List<Map<String, Object>> out = new ArrayList<>(source.size());
         for (Map<String, Object> row : source) {

@@ -8,13 +8,16 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+// JSON-based codec for serializing Request/Response objects over ProtocolIO frames
 public final class ProtocolCodec {
     private ProtocolCodec() {}
 
+    // Encode value as JSON and write as a length-prefixed frame
     public static void write(DataOutputStream out, Object value) throws IOException {
         ProtocolIO.write(out, encode(value));
     }
 
+    // Read a length-prefixed JSON frame and reconstruct Request or Response
     public static <T> T read(DataInputStream in, Class<T> type) throws IOException {
         Object parsed = new Parser(ProtocolIO.read(in)).parse();
         Map<String, Object> m = toMap(parsed);
@@ -50,6 +53,7 @@ public final class ProtocolCodec {
         return out;
     }
 
+    // Recursively serialize Java primitives, records, maps, and lists to JSON
     private static String encode(Object x) {
         if (x == null) {
             return "null";

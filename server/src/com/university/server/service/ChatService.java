@@ -5,6 +5,7 @@ import com.university.server.dao.ChatDAO;
 import java.sql.SQLException;
 import java.util.Map;
 
+// Service facade for student-instructor private messaging
 public class ChatService {
     private final ChatDAO dao;
 
@@ -16,10 +17,12 @@ public class ChatService {
         this.dao = dao;
     }
 
+    // List eligible course contacts and conversation previews
     public Map<String, Object> listConversations(int userId, String role) throws SQLException {
         return dao.listConversations(userId, role);
     }
 
+    // Fetch paginated messages and mark incoming ones read
     public Map<String, Object> getMessages(
             int userId,
             String role,

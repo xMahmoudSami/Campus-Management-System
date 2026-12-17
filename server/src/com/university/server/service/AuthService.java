@@ -15,6 +15,7 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BooleanSupplier;
 
+// Manages authenticated user sessions, active connection tracking, and self-service password updates
 public class AuthService {
     private static final DateTimeFormatter TIME_FMT =
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss").withZone(ZoneId.systemDefault());
@@ -50,6 +51,7 @@ public class AuthService {
         return login(username, password, () -> true);
     }
 
+    // Authenticate credentials and register a new live session
     public Map<String, Object> login(String username, String password, BooleanSupplier aliveCheck)
             throws SQLException {
         Map<String, Object> user = users.authenticate(username, password);
@@ -61,6 +63,7 @@ public class AuthService {
         return Map.of("token", token, "user", user);
     }
 
+    // Look up session by token and prune it if the underlying socket closed
     public Map<String, Object> session(String token) {
         if (token == null) {
             return null;
@@ -76,12 +79,14 @@ public class AuthService {
         return active.user;
     }
 
+    // Remove session token on explicit sign-out or disconnect
     public void logout(String token) {
         if (token != null) {
             sessions.remove(token);
         }
     }
 
+    // Aggregate live sessions per user for the Admin Connected Users monitor
     public List<Map<String, Object>> connectedUsers() {
         Map<Integer, ActiveAggregate> byUser = new LinkedHashMap<>();
         for (var entry : sessions.entrySet()) {
@@ -150,6 +155,7 @@ public class AuthService {
             int connectionCount
     ) {}
 
+    // Update the authenticated user's own password after verifying username match
     public void changePassword(Map<String, Object> sessionUser, String submittedUsername, String newPassword)
             throws SQLException {
         if (sessionUser == null) {
