@@ -18,13 +18,11 @@ $source = @'
 package com.university.server.dao;
 
 import java.io.Console;
-import java.nio.charset.StandardCharsets;
 import java.sql.*;
 import java.util.*;
-import org.mindrot.jbcrypt.BCrypt;
 
 public final class RolePasswordResetTool {
-    private static final String URL = "jdbc:mysql://127.0.0.1:3306/university_db?useSSL=false&serverTimezone=UTC";
+    private static final String URL = "jdbc:mysql://127.0.0.1:3306/university_db?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC";
     private static final class Account {
         final int id;
         final String role;
@@ -34,19 +32,23 @@ public final class RolePasswordResetTool {
 
     public static void main(String[] args) throws Exception {
         Console console = System.console();
-        if (console == null) throw new IllegalStateException("No interactive console. Run this batch file in a visible CMD window.");
+        java.io.BufferedReader stdin = console == null
+                ? new java.io.BufferedReader(new java.io.InputStreamReader(System.in, java.nio.charset.StandardCharsets.UTF_8))
+                : null;
         char[] mysqlSecret = null, studentSecret = null, instructorSecret = null, adminSecret = null;
         String dbPassword = null;
         String studentPassword = null, instructorPassword = null, adminPassword = null;
         try {
-            mysqlSecret = readSecret(console, "MySQL root password (hidden): ");
-            studentSecret = readSecret(console, "STUDENT password from your request (hidden): ");
-            instructorSecret = readSecret(console, "INSTRUCTOR password from your request (hidden): ");
-            adminSecret = readSecret(console, "ADMIN password from your request (hidden): ");
+            mysqlSecret = readSecret(console, stdin, "MySQL root password (hidden): ");
+            studentSecret = readSecret(console, stdin, "STUDENT password from your request (hidden): ");
+            instructorSecret = readSecret(console, stdin, "INSTRUCTOR password from your request (hidden): ");
+            adminSecret = readSecret(console, stdin, "ADMIN password from your request (hidden): ");
             studentPassword = new String(studentSecret);
             instructorPassword = new String(instructorSecret);
             adminPassword = new String(adminSecret);
-            validate(studentPassword); validate(instructorPassword); validate(adminPassword);
+            PasswordHasher.validateForHashing(studentPassword);
+            PasswordHasher.validateForHashing(instructorPassword);
+            PasswordHasher.validateForHashing(adminPassword);
             dbPassword = new String(mysqlSecret);
             Properties properties = new Properties();
             properties.setProperty("user", "root");
@@ -67,7 +69,7 @@ public final class RolePasswordResetTool {
                     Map<String,Integer> counts = new TreeMap<>();
                     for (Account account : before) {
                         String password = passwordFor(account.role, studentPassword, instructorPassword, adminPassword);
-                        String hash = BCrypt.hashpw(password, BCrypt.gensalt(12));
+                        String hash = PasswordHasher.hash(password);
                         if (!PasswordHasher.verify(password, hash)) throw new SQLException("Application verifier rejected a generated BCrypt hash; no changes committed.");
                         expectedHashes.put(account.id, hash);
                         counts.put(account.role, counts.getOrDefault(account.role, 0) + 1);
@@ -100,8 +102,8 @@ public final class RolePasswordResetTool {
                         if (result.next()) throw new SQLException("The account count changed during reset; transaction rolled back.");
                     }
                     connection.commit();
-                    console.printf("Updated and verified %d existing accounts. Counts by role: %s%n", verified, counts);
-                    console.printf("Only Users.password_hash was changed; IDs, roles, and related records were preserved.%n");
+                    System.out.printf("Updated and verified %d existing accounts. Counts by role: %s%n", verified, counts);
+                    System.out.printf("Only Users.password_hash was changed; IDs, roles, and related records were preserved.%n");
                 } catch (Exception failure) {
                     connection.rollback();
                     throw failure;
@@ -120,14 +122,15 @@ public final class RolePasswordResetTool {
         if ("ADMIN".equals(role)) return admin;
         throw new SQLException("Unexpected user role found; transaction rolled back.");
     }
-    private static void validate(String password) {
-        int bytes = password.getBytes(StandardCharsets.UTF_8).length;
-        if (bytes < 1 || bytes > 72) throw new IllegalArgumentException("Each role password must be 1 to 72 UTF-8 bytes for BCrypt.");
-    }
-    private static char[] readSecret(Console console, String prompt) {
-        char[] value = console.readPassword(prompt);
-        if (value == null) throw new IllegalStateException("Secure input was canceled; no database update was attempted.");
-        return value;
+    private static char[] readSecret(Console console, java.io.BufferedReader stdin, String prompt) throws java.io.IOException {
+        if (console != null) {
+            char[] value = console.readPassword(prompt);
+            if (value == null) throw new IllegalStateException("Secure input was canceled; no database update was attempted.");
+            return value;
+        }
+        String line = stdin.readLine();
+        if (line == null) throw new IllegalStateException("Secure input was canceled; no database update was attempted.");
+        return line.toCharArray();
     }
     private static void clear(char[] value) { if (value != null) Arrays.fill(value, '\0'); }
 }

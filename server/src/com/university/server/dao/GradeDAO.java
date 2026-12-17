@@ -1,7 +1,87 @@
 package com.university.server.dao;
-import java.sql.*;import java.util.*;
+
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
 public class GradeDAO {
- public void save(int enrollment,String grade,String remarks)throws SQLException{try(Connection c=DatabaseConnection.open()){c.setAutoCommit(false);try(PreparedStatement p=c.prepareStatement("INSERT INTO Grades(enrollment_id,grade,remarks) SELECT ?,?,? FROM Enrollments WHERE enrollment_id=? AND status='ACTIVE' ON DUPLICATE KEY UPDATE grade=VALUES(grade),remarks=VALUES(remarks)")){p.setInt(1,enrollment);p.setString(2,grade);p.setString(3,remarks);p.setInt(4,enrollment);if(p.executeUpdate()==0)throw new SQLException("Active enrollment not found");c.commit();}catch(SQLException e){c.rollback();throw e;}}}
- public List<Map<String,Object>> grades(int student)throws SQLException{String q="SELECT e.enrollment_id,e.course_id,e.status,c.course_name,e.enrollment_date,g.grade,g.remarks FROM Enrollments e JOIN Courses c ON c.course_id=e.course_id LEFT JOIN Grades g ON g.enrollment_id=e.enrollment_id WHERE e.student_id=? AND e.status='ACTIVE' ORDER BY c.course_name";try(Connection c=DatabaseConnection.open();PreparedStatement p=c.prepareStatement(q)){p.setInt(1,student);try(ResultSet r=p.executeQuery()){return UserDAO.rows(r);}}}
- public Map<String,Object> reports()throws SQLException{try(Connection c=DatabaseConnection.open();PreparedStatement p=c.prepareStatement("SELECT c.course_id,c.course_name,c.capacity,COUNT(CASE WHEN e.status='ACTIVE' THEN 1 END) enrolled_count,c.capacity-COUNT(CASE WHEN e.status='ACTIVE' THEN 1 END) available_seats FROM Courses c LEFT JOIN Enrollments e ON e.course_id=c.course_id GROUP BY c.course_id ORDER BY c.course_name");ResultSet r=p.executeQuery()){List<Map<String,Object>> courses=UserDAO.rows(r);Map<String,Object> out=new LinkedHashMap<>();out.put("courses",courses);try(PreparedStatement n=c.prepareStatement("SELECT COUNT(*) FROM Users WHERE role=?")){n.setString(1,"STUDENT");try(ResultSet rs=n.executeQuery()){rs.next();out.put("students",rs.getInt(1));}}try(PreparedStatement n=c.prepareStatement("SELECT COUNT(*) FROM Enrollments WHERE status=?")){n.setString(1,"ACTIVE");try(ResultSet rs=n.executeQuery()){rs.next();out.put("activeEnrollments",rs.getInt(1));}}return out;}}
+    public void save(int enrollmentId, String grade, String remarks) throws SQLException {
+        String sql = "INSERT INTO Grades(enrollment_id, grade, remarks) "
+                + "SELECT ?, ?, ? FROM Enrollments WHERE enrollment_id = ? AND status = 'ACTIVE' "
+                + "ON DUPLICATE KEY UPDATE grade = VALUES(grade), remarks = VALUES(remarks)";
+        try (Connection c = DatabaseConnection.open()) {
+            c.setAutoCommit(false);
+            try (PreparedStatement p = c.prepareStatement(sql)) {
+                p.setInt(1, enrollmentId);
+                p.setString(2, grade);
+                p.setString(3, remarks);
+                p.setInt(4, enrollmentId);
+                if (p.executeUpdate() == 0) {
+                    throw new SQLException("Active enrollment not found");
+                }
+                c.commit();
+            } catch (SQLException e) {
+                c.rollback();
+                throw e;
+            }
+        }
+    }
+
+    public List<Map<String, Object>> grades(int studentId) throws SQLException {
+        String q = "SELECT e.enrollment_id, e.course_id, e.status, c.course_name, c.schedule, "
+                + "iu.full_name instructor_name, e.enrollment_date, g.grade, g.remarks "
+                + "FROM Enrollments e "
+                + "JOIN Courses c ON c.course_id = e.course_id "
+                + "LEFT JOIN Instructors i ON i.instructor_id = c.instructor_id "
+                + "LEFT JOIN Users iu ON iu.user_id = i.user_id "
+                + "LEFT JOIN Grades g ON g.enrollment_id = e.enrollment_id "
+                + "WHERE e.student_id = ? AND e.status = 'ACTIVE' "
+                + "ORDER BY c.course_name";
+        try (Connection c = DatabaseConnection.open();
+             PreparedStatement p = c.prepareStatement(q)) {
+            p.setInt(1, studentId);
+            try (ResultSet r = p.executeQuery()) {
+                return UserDAO.rows(r);
+            }
+        }
+    }
+
+    public Map<String, Object> reports() throws SQLException {
+        String q = "SELECT c.course_id, c.course_name, c.capacity, "
+                + "COUNT(CASE WHEN e.status = 'ACTIVE' THEN 1 END) enrolled_count, "
+                + "c.capacity - COUNT(CASE WHEN e.status = 'ACTIVE' THEN 1 END) available_seats "
+                + "FROM Courses c "
+                + "LEFT JOIN Enrollments e ON e.course_id = c.course_id "
+                + "GROUP BY c.course_id "
+                + "ORDER BY c.course_name";
+        try (Connection c = DatabaseConnection.open();
+             PreparedStatement p = c.prepareStatement(q);
+             ResultSet r = p.executeQuery()) {
+            List<Map<String, Object>> courses = UserDAO.rows(r);
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("courses", courses);
+
+            try (PreparedStatement n = c.prepareStatement("SELECT COUNT(*) FROM Users WHERE role = ?")) {
+                n.setString(1, "STUDENT");
+                try (ResultSet rs = n.executeQuery()) {
+                    rs.next();
+                    out.put("students", rs.getInt(1));
+                }
+            }
+
+            try (PreparedStatement n = c.prepareStatement("SELECT COUNT(*) FROM Enrollments WHERE status = ?")) {
+                n.setString(1, "ACTIVE");
+                try (ResultSet rs = n.executeQuery()) {
+                    rs.next();
+                    out.put("activeEnrollments", rs.getInt(1));
+                }
+            }
+
+            return out;
+        }
+    }
 }

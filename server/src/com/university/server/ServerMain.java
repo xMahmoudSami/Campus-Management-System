@@ -3,9 +3,10 @@ package com.university.server;
 import com.university.server.dao.DatabaseConnection;
 import com.university.server.network.ClientHandler;
 import com.university.server.service.AuthService;
+import com.university.shared.protocol.TlsConfig;
 
+import javax.net.ssl.SSLServerSocket;
 import java.io.IOException;
-import java.net.ServerSocket;
 import java.net.Socket;
 import java.sql.Connection;
 import java.util.concurrent.ArrayBlockingQueue;
@@ -15,17 +16,18 @@ import java.util.concurrent.TimeUnit;
 public class ServerMain {
     public static void main(String[] args) throws Exception {
         int port = Integer.parseInt(System.getenv().getOrDefault("UNIVERSITY_PORT", "5050"));
-        int idleTimeoutMs = Integer.parseInt(System.getenv().getOrDefault("UNIVERSITY_CLIENT_IDLE_TIMEOUT_MS", "60000"));
+        int idleTimeoutMs = Integer.parseInt(System.getenv().getOrDefault("UNIVERSITY_CLIENT_IDLE_TIMEOUT_MS", "1800000"));
         if (idleTimeoutMs < 1) throw new IllegalArgumentException("UNIVERSITY_CLIENT_IDLE_TIMEOUT_MS must be positive");
-        try (Connection ignored = DatabaseConnection.open()) {
-            System.out.println("Database connection ready.");
+        try (Connection connection = DatabaseConnection.open()) {
+            System.out.println("Database connection ready (" + connection.getCatalog() + ").");
         }
 
+        @SuppressWarnings("resource")
         ThreadPoolExecutor pool = new ThreadPoolExecutor(4, 32, 60, TimeUnit.SECONDS,
                 new ArrayBlockingQueue<>(256), new ThreadPoolExecutor.AbortPolicy());
         AuthService auth = new AuthService();
-        try (ServerSocket server = new ServerSocket(port)) {
-            System.out.println("University server listening on port " + port);
+        try (SSLServerSocket server = TlsConfig.createServerSocket(port)) {
+            System.out.println("University TLS server listening on port " + port);
             while (!server.isClosed()) {
                 Socket client = server.accept();
                 try {

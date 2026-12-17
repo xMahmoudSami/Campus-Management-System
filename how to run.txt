@@ -1,9 +1,0 @@
-cd /d "C:\Users\Moemen\Desktop\progg\Campus-Management-System"
-
-java -version
-
-mvn -version
-
-mvn clean verify
-
-run.bat

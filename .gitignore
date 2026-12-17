@@ -5,6 +5,13 @@ bin/
 target/
 
 db.properties
+tls.properties
+certs/
+*.p12
+*.jks
+*.cer
+*.crt
+*.key
 .env
 
 .vscode/

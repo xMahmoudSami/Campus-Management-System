@@ -27,7 +27,8 @@ class CourseCapacityPolicyTest {
 
     @Test
     void rejectsNonPositiveCapacity() {
-        assertThrows(SQLException.class, () -> CourseCapacityPolicy.ensureCapacityCanBeSet(0, 0));
+        SQLException error = assertThrows(SQLException.class, () -> CourseCapacityPolicy.ensureCapacityCanBeSet(0, 0));
+        assertTrue(error.getMessage().contains("positive"));
     }
 
     @Test

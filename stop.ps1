@@ -1,20 +1,27 @@
 $ErrorActionPreference = 'Stop'
-$markerDir = Join-Path $env:TEMP 'CampusManagementSystem'
-foreach ($name in @('client', 'backend')) {
-    $marker = Join-Path $markerDir ($name + '.json')
-    if (-not (Test-Path -LiteralPath $marker)) { continue }
-    try {
-        $record = Get-Content -LiteralPath $marker -Raw | ConvertFrom-Json
-        $process = Get-Process -Id ([int]$record.pid) -ErrorAction SilentlyContinue
-        if ($process -and [string]$process.StartTime.ToUniversalTime().Ticks -eq [string]$record.startTicks -and $process.MainWindowTitle -eq [string]$record.title) {
-            Write-Host "Stopping this application's $name console (PID $($record.pid))."
-            & taskkill.exe /PID ([string]$record.pid) /T /F | Out-Host
-        } else {
-            Write-Host "Skipping stale or mismatched $name process marker."
-        }
-    } catch {
-        Write-Warning "Could not safely stop $name using its marker: $($_.Exception.Message)"
-    }
-    Remove-Item -LiteralPath $marker -Force -ErrorAction SilentlyContinue
+$stateDir = Join-Path $env:TEMP 'CampusManagementSystem'
+$serverMarker = Join-Path $stateDir 'server.json'
+
+if (-not (Test-Path -LiteralPath $serverMarker)) {
+    Write-Host 'No managed Campus TCP server marker found. Nothing to stop.'
+    exit 0
 }
-Write-Host 'Campus application stop requested. MySQL was not stopped.'
+
+try {
+    $record = Get-Content -LiteralPath $serverMarker -Raw | ConvertFrom-Json
+    $proc = Get-Process -Id ([int]$record.pid) -ErrorAction SilentlyContinue
+    if ($proc -and -not $proc.HasExited -and
+        $proc.ProcessName -eq 'java' -and
+        [string]$proc.StartTime.ToUniversalTime().Ticks -eq [string]$record.startTicks) {
+        Stop-Process -Id $proc.Id -Force
+        Write-Host "Stopped Campus TCP server (PID $($proc.Id))."
+    } else {
+        Write-Host 'Managed server process is already stopped or marker is stale.'
+    }
+} catch {
+    Write-Warning "Could not stop managed server using marker: $($_.Exception.Message)"
+} finally {
+    Remove-Item -LiteralPath $serverMarker -Force -ErrorAction SilentlyContinue
+}
+
+Write-Host 'Docker container uni-db was left running with all data intact.'
