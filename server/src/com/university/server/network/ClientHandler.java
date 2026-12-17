@@ -3,8 +3,10 @@ package com.university.server.network;
 import com.university.server.dao.UserDAO;
 import com.university.server.service.AdminService;
 import com.university.server.service.AuthService;
+import com.university.server.service.ChatService;
 import com.university.server.service.CourseService;
 import com.university.server.service.EnrollmentService;
+import com.university.server.service.NotificationService;
 import com.university.server.service.ReportService;
 import com.university.shared.protocol.ActionType;
 import com.university.shared.protocol.ProtocolCodec;
@@ -31,16 +33,29 @@ public class ClientHandler implements Runnable {
     private final EnrollmentService enrollments = new EnrollmentService();
     private final AdminService admin;
     private final ReportService reportService = new ReportService();
+    private final ChatService chatService;
+    private final NotificationService notificationService;
     private String activeToken;
 
     public ClientHandler(Socket socket, AuthService auth) {
-        this(socket, auth, new AdminService());
+        this(socket, auth, new AdminService(), new ChatService(), new NotificationService());
     }
 
     public ClientHandler(Socket socket, AuthService auth, AdminService admin) {
+        this(socket, auth, admin, new ChatService(), new NotificationService());
+    }
+
+    public ClientHandler(
+            Socket socket,
+            AuthService auth,
+            AdminService admin,
+            ChatService chatService,
+            NotificationService notificationService) {
         this.socket = socket;
         this.auth = auth;
         this.admin = admin;
+        this.chatService = chatService;
+        this.notificationService = notificationService;
     }
 
     @Override
@@ -216,6 +231,50 @@ public class ClientHandler implements Runnable {
                 require(role, "ADMIN");
                 data = admin.auditLogs(p);
             }
+            case GET_CHAT_CONVERSATIONS -> data = chatService.listConversations(uid, role);
+            case GET_CHAT_MESSAGES -> data = chatService.getMessages(
+                    uid,
+                    role,
+                    longNum(p, "conversationId", 0),
+                    num(p, "peerUserId", 0),
+                    num(p, "limit", 30),
+                    num(p, "offset", 0)
+            );
+            case SEND_CHAT_MESSAGE -> {
+                data = chatService.sendMessage(
+                        uid,
+                        role,
+                        str(u, "full_name"),
+                        longNum(p, "conversationId", 0),
+                        num(p, "peerUserId", 0),
+                        rawStr(p, "content")
+                );
+                msg = "Message sent";
+            }
+            case GET_NOTIFICATIONS -> data = notificationService.listForUser(
+                    uid,
+                    num(p, "limit", 25),
+                    num(p, "offset", 0)
+            );
+            case GET_UNREAD_COUNTS -> {
+                int unreadNotifs = notificationService.unreadCount(uid);
+                int unreadMsgs = 0;
+                if ("STUDENT".equals(role) || "INSTRUCTOR".equals(role)) {
+                    Object total = chatService.listConversations(uid, role).get("totalUnread");
+                    if (total instanceof Number n) {
+                        unreadMsgs = n.intValue();
+                    }
+                }
+                data = Map.of("unreadNotifications", unreadNotifs, "unreadMessages", unreadMsgs);
+            }
+            case MARK_NOTIFICATION_READ -> {
+                notificationService.markRead(uid, longNum(p, "notificationId", 0));
+                msg = "Notification marked as read";
+            }
+            case MARK_ALL_NOTIFICATIONS_READ -> {
+                notificationService.markAllRead(uid);
+                msg = "All notifications marked as read";
+            }
             case CHANGE_PASSWORD -> {
                 auth.changePassword(u, str(p, "username"), rawStr(p, "newPassword"));
                 msg = "Password updated";
@@ -243,6 +302,11 @@ public class ClientHandler implements Runnable {
     private static int num(Map<String, Object> m, String k, int d) {
         Object x = m.get(k);
         return x == null ? d : Integer.parseInt(x.toString());
+    }
+
+    private static long longNum(Map<String, Object> m, String k, long d) {
+        Object x = m.get(k);
+        return x == null ? d : Long.parseLong(x.toString());
     }
 
     private static String message(Exception e) {

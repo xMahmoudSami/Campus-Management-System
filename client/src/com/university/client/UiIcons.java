@@ -37,6 +37,12 @@ final class UiIcons {
             "M5 20h14v-2H5v2Zm7-16v8.17l3.59-3.58L17 10l-5 5-5-5 1.41-1.41L11 12.17V4h1Z";
     private static final String ACTIVITY =
             "M3 13h4l2.5-6 4 10 2.5-4H21v-2h-4.1l-1.9 3-3.5-8.5L8.2 11H3v2Z";
+    private static final String CHAT =
+            "M4 4h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H8l-4 4V6a2 2 0 0 1 2-2Zm2 4v2h12V8H6Zm0 4v2h8v-2H6Z";
+    private static final String BELL =
+            "M12 22a2 2 0 0 0 2-2h-4a2 2 0 0 0 2 2Zm6-6v-5a6 6 0 1 0-12 0v5l-2 2v1h16v-1l-2-2Z";
+    private static final String SEND =
+            "M2 21 23 12 2 3v7l15 2-15 2v7Z";
 
     private UiIcons() {}
 
@@ -62,6 +68,9 @@ final class UiIcons {
     static Node lock(String hexColor) { return icon(LOCK, hexColor, 15); }
     static Node download(String hexColor) { return icon(DOWNLOAD, hexColor, 14); }
     static Node activity(String hexColor) { return icon(ACTIVITY, hexColor, 15); }
+    static Node chat(String hexColor) { return icon(CHAT, hexColor, 15); }
+    static Node bell(String hexColor) { return icon(BELL, hexColor, 15); }
+    static Node send(String hexColor) { return icon(SEND, hexColor, 14); }
 
     private static Node icon(String pathData, String hexColor, double sizePx) {
         SVGPath path = new SVGPath();

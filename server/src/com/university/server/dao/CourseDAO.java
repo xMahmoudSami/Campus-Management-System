@@ -146,7 +146,7 @@ public class CourseDAO {
                 }
 
                 Object iid = d.get("instructorId");
-                Integer newInstructorId = (iid == null || iid.toString().isBlank()) ? null : Integer.parseInt(iid.toString());
+                Integer newInstructorId = (iid == null || iid.toString().isBlank()) ? null : Integer.valueOf(iid.toString());
                 int courseId = UserDAO.num(d, "courseId", 0);
 
                 try (PreparedStatement p = "ADD".equals(op)
@@ -204,6 +204,9 @@ public class CourseDAO {
                                     + (changes.isBlank() ? "" : " (" + changes + ")"),
                             Map.of("courseId", courseId, "changedFields", changes)
                     );
+                    if (!changes.isBlank()) {
+                        notifyCourseUpdated(c, courseId, courseName, changes, before, newInstructorId);
+                    }
                 }
 
                 c.commit();
@@ -280,6 +283,56 @@ public class CourseDAO {
             changed.add("instructor: " + from + " -> " + to);
         }
         return String.join(", ", changed);
+    }
+
+    private static void notifyCourseUpdated(
+            Connection c,
+            int courseId,
+            String courseName,
+            String changes,
+            Map<String, Object> before,
+            Integer newInstructorId) throws SQLException {
+        String title = "Course updated: " + courseName;
+        String desc = "Updated details for " + courseName + ": " + changes;
+        String studentSql = "SELECT s.user_id FROM Enrollments e "
+                + "JOIN Students s ON s.student_id = e.student_id "
+                + "WHERE e.course_id = ? AND e.status = 'ACTIVE'";
+        try (PreparedStatement p = c.prepareStatement(studentSql)) {
+            p.setInt(1, courseId);
+            try (ResultSet r = p.executeQuery()) {
+                while (r.next()) {
+                    NotificationDAO.create(
+                            c,
+                            r.getInt(1),
+                            "COURSE_UPDATED",
+                            title,
+                            desc,
+                            "COURSE",
+                            (long) courseId
+                    );
+                }
+            }
+        }
+
+        Integer oldInstructorId = (before != null && before.get("instructor_id") instanceof Number n) ? n.intValue() : null;
+        if (newInstructorId != null && !Objects.equals(oldInstructorId, newInstructorId)) {
+            try (PreparedStatement p = c.prepareStatement("SELECT user_id FROM Instructors WHERE instructor_id = ?")) {
+                p.setInt(1, newInstructorId);
+                try (ResultSet r = p.executeQuery()) {
+                    if (r.next()) {
+                        NotificationDAO.create(
+                                c,
+                                r.getInt(1),
+                                "COURSE_UPDATED",
+                                "Course assigned: " + courseName,
+                                "You have been assigned to teach " + courseName + ".",
+                                "COURSE",
+                                (long) courseId
+                        );
+                    }
+                }
+            }
+        }
     }
 
     public List<Map<String, Object>> instructors() throws SQLException {

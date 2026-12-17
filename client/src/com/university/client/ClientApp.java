@@ -37,6 +37,7 @@ import javafx.scene.control.Dialog;
 import javafx.scene.control.DialogPane;
 import javafx.scene.control.Label;
 import javafx.scene.control.ListCell;
+import javafx.scene.control.ListView;
 import javafx.scene.control.PasswordField;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.control.Separator;
@@ -86,6 +87,10 @@ public class ClientApp extends Application {
     private BorderPane shell;
     private TabPane tabs;
     private Timeline connectedUsersPoller;
+    private Timeline unreadPoller;
+    private Timeline chatPoller;
+    private Button chatNavBtn;
+    private Button notifNavBtn;
 
     @Override
     public void start(Stage stage) {
@@ -178,6 +183,8 @@ public class ClientApp extends Application {
 
         tabs.getStyleClass().add("workspace-tabs");
 
+        chatNavBtn = null;
+        notifNavBtn = null;
         Map<Tab, Button> navButtons = new HashMap<>();
         for (Tab t : tabs.getTabs()) {
             Button nav = new Button(t.getText(), navIconForTab(t.getText()));
@@ -186,7 +193,13 @@ public class ClientApp extends Application {
             nav.setOnAction(e -> tabs.getSelectionModel().select(t));
             sidebar.getChildren().add(nav);
             navButtons.put(t, nav);
+            if ("Chat".equals(t.getText())) {
+                chatNavBtn = nav;
+            } else if ("Notifications".equals(t.getText())) {
+                notifNavBtn = nav;
+            }
         }
+        startUnreadPoller();
 
         Runnable syncActiveNav = () -> {
             Tab selected = tabs.getSelectionModel().getSelectedItem();
@@ -269,7 +282,48 @@ public class ClientApp extends Application {
         if (lower.contains("audit")) {
             return UiIcons.activity("#e2eee6");
         }
+        if (lower.contains("chat")) {
+            return UiIcons.chat("#e2eee6");
+        }
+        if (lower.contains("notif")) {
+            return UiIcons.bell("#e2eee6");
+        }
         return UiIcons.courses("#e2eee6");
+    }
+
+    private void startUnreadPoller() {
+        stopUnreadPoller();
+        Runnable poll = () -> {
+            if (connection == null || user == null) {
+                return;
+            }
+            async(ActionType.GET_UNREAD_COUNTS, Map.of(), v -> {
+                Map<String, Object> m = cast(v);
+                int unreadNotifs = num(m, "unreadNotifications");
+                int unreadMsgs = num(m, "unreadMessages");
+                if (notifNavBtn != null) {
+                    notifNavBtn.setText(unreadNotifs > 0 ? "Notifications (" + unreadNotifs + ")" : "Notifications");
+                }
+                if (chatNavBtn != null) {
+                    chatNavBtn.setText(unreadMsgs > 0 ? "Chat (" + unreadMsgs + ")" : "Chat");
+                }
+            }, msg -> { /* ignore transient poll errors */ });
+        };
+        poll.run();
+        unreadPoller = new Timeline(new KeyFrame(Duration.seconds(8), e -> poll.run()));
+        unreadPoller.setCycleCount(Timeline.INDEFINITE);
+        unreadPoller.play();
+    }
+
+    private void stopUnreadPoller() {
+        if (unreadPoller != null) {
+            unreadPoller.stop();
+            unreadPoller = null;
+        }
+        if (chatPoller != null) {
+            chatPoller.stop();
+            chatPoller = null;
+        }
     }
 
     private void stopConnectedUsersPoller() {
@@ -281,6 +335,7 @@ public class ClientApp extends Application {
 
     private void resetToLogin() {
         stopConnectedUsersPoller();
+        stopUnreadPoller();
         if (connection != null) {
             connection.close();
         }
@@ -578,7 +633,7 @@ public class ClientApp extends Application {
             }
         });
 
-        tabs.getTabs().addAll(coursesTab, myCoursesTab, gradesTab, profileTab, reportsTab);
+        tabs.getTabs().addAll(coursesTab, myCoursesTab, gradesTab, profileTab, reportsTab, buildChatTab(), buildNotificationsTab("STUDENT"));
     }
 
     private void instructorTabs() {
@@ -695,13 +750,20 @@ public class ClientApp extends Application {
             applyRosterFilter.run();
         });
 
-        TextField gradeField = field("Grade (e.g. A, B+)");
-        gradeField.setPrefWidth(160);
+        ComboBox<String> gradeBox = new ComboBox<>(FXCollections.observableArrayList(
+                "A+", "A", "A-", "B+", "B", "B-", "C+", "C", "C-", "D+", "D", "F", "P", "NP"
+        ));
+        gradeBox.setEditable(true);
+        gradeBox.setPromptText("Grade (e.g. A, B+)");
+        gradeBox.setPrefWidth(155);
         TextField remarksField = field("Remarks");
         HBox.setHgrow(remarksField, Priority.ALWAYS);
         Button saveGradeBtn = button("Save grade", "primary-button", UiIcons.grades("#ffffff"));
-        HBox gradeBar = new HBox(10, gradeField, remarksField, saveGradeBtn);
-        gradeBar.setAlignment(Pos.CENTER_LEFT);
+        Label selectedTargetLabel = new Label("Select a course and a student row to assign a grade.");
+        selectedTargetLabel.getStyleClass().add("audit-actor");
+        HBox gradeInputs = new HBox(10, gradeBox, remarksField, saveGradeBtn);
+        gradeInputs.setAlignment(Pos.CENTER_LEFT);
+        VBox gradeBar = new VBox(6, selectedTargetLabel, gradeInputs);
         gradeBar.getStyleClass().add("filter-bar");
 
         cv.getChildren().addAll(
@@ -712,17 +774,15 @@ public class ClientApp extends Application {
         );
         classesTab.setContent(cv);
 
-        Runnable loadAssigned = () -> async(ActionType.GET_ASSIGNED_COURSES, Map.of(), v -> {
-            List<Map<String, Object>> rows = castList(v);
-            assignedMaster.setAll(rows);
-            picker.setItems(FXCollections.observableArrayList(rows));
-            applyAssignFilter.run();
-        }, this::error);
-
         Runnable loadRoster = () -> {
             if (picker.getValue() == null) {
                 return;
             }
+            String courseTitle = str(picker.getValue(), "course_name");
+            selectedTargetLabel.setText("Course: " + courseTitle + "  —  Select a student row to assign a grade.");
+            gradeBox.setValue(null);
+            gradeBox.getEditor().clear();
+            remarksField.clear();
             async(ActionType.GET_CLASS_LIST, Map.of("courseId", num(picker.getValue(), "course_id")), v -> {
                 List<Map<String, Object>> rows = castList(v);
                 rosterMaster.setAll(rows);
@@ -730,6 +790,17 @@ public class ClientApp extends Application {
                 applyRosterFilter.run();
             }, this::error);
         };
+
+        Runnable loadAssigned = () -> async(ActionType.GET_ASSIGNED_COURSES, Map.of(), v -> {
+            List<Map<String, Object>> rows = castList(v);
+            assignedMaster.setAll(rows);
+            picker.setItems(FXCollections.observableArrayList(rows));
+            applyAssignFilter.run();
+            if (picker.getValue() == null && !rows.isEmpty()) {
+                picker.getSelectionModel().selectFirst();
+                loadRoster.run();
+            }
+        }, this::error);
 
         refreshAssigned.setOnAction(e -> loadAssigned.run());
         loadAssigned.run();
@@ -747,38 +818,47 @@ public class ClientApp extends Application {
 
         picker.setOnAction(e -> loadRoster.run());
         rosterTable.getSelectionModel().selectedItemProperty().addListener((obs, oldRow, newRow) -> {
-            if (newRow != null) {
-                gradeField.setText(str(newRow, "grade"));
+            if (newRow != null && picker.getValue() != null) {
+                String courseTitle = str(picker.getValue(), "course_name");
+                selectedTargetLabel.setText("Course: " + courseTitle + "  |  Student: " + str(newRow, "full_name")
+                        + " (Enrollment #" + num(newRow, "enrollment_id") + ")");
+                String g = str(newRow, "grade");
+                gradeBox.setValue(g.isBlank() ? null : g);
+                gradeBox.getEditor().setText(g);
                 remarksField.setText(str(newRow, "remarks"));
             }
         });
 
         saveGradeBtn.setOnAction(e -> {
             var row = rosterTable.getSelectionModel().getSelectedItem();
-            if (row == null) {
-                error("Select a student row first.");
+            if (row == null || picker.getValue() == null) {
+                error("Select a course and student row first.");
                 return;
             }
-            if (gradeField.getText().isBlank() || gradeField.getText().length() > 5) {
-                error("Enter a grade of up to five characters.");
+            String enteredGrade = gradeBox.isEditable()
+                    ? gradeBox.getEditor().getText()
+                    : gradeBox.getValue();
+            String trimmedGrade = enteredGrade == null ? "" : enteredGrade.trim();
+            if (trimmedGrade.isBlank() || trimmedGrade.length() > 5) {
+                error("Choose or enter a grade of 1–5 characters.");
                 return;
             }
             async(
                     ActionType.UPDATE_GRADE,
                     Map.of(
                             "enrollmentId", num(row, "enrollment_id"),
-                            "grade", gradeField.getText().trim(),
+                            "grade", trimmedGrade,
                             "remarks", remarksField.getText().trim()
                     ),
                     v -> {
-                        info("Grade saved.");
+                        info("Grade saved for " + str(row, "full_name") + " in " + str(picker.getValue(), "course_name") + ".");
                         loadRoster.run();
                     },
                     this::error
             );
         });
 
-        tabs.getTabs().addAll(assignedTab, classesTab, reportsTab);
+        tabs.getTabs().addAll(assignedTab, classesTab, reportsTab, buildChatTab(), buildNotificationsTab("INSTRUCTOR"));
     }
 
     private void adminTabs() {
@@ -1006,7 +1086,452 @@ public class ClientApp extends Application {
             ));
         });
 
-        tabs.getTabs().addAll(usersTab, coursesTab, reportsTab, buildAuditLogTab());
+        tabs.getTabs().addAll(usersTab, coursesTab, reportsTab, buildAuditLogTab(), buildNotificationsTab("ADMIN"));
+    }
+
+    private Tab buildChatTab() {
+        Tab tab = tab("Chat");
+        VBox root = page("Messages", "Private messaging with instructors and students from your active courses.");
+
+        ListView<Map<String, Object>> convList = new ListView<>();
+        convList.getStyleClass().add("chat-list");
+        convList.setPlaceholder(new Label("No eligible course contacts yet."));
+        VBox.setVgrow(convList, Priority.ALWAYS);
+
+        Button refreshConvsBtn = button("Refresh", "quiet-button", UiIcons.refresh("#2d5547"));
+        Label convTitle = new Label("Conversations");
+        convTitle.getStyleClass().add("audit-target");
+        Region convSpacer = new Region();
+        HBox.setHgrow(convSpacer, Priority.ALWAYS);
+        HBox convTop = new HBox(8, convTitle, convSpacer, refreshConvsBtn);
+        convTop.setAlignment(Pos.CENTER_LEFT);
+        convTop.setPadding(new Insets(12, 12, 8, 12));
+
+        VBox leftPane = new VBox(4, convTop, convList);
+        leftPane.setPrefWidth(320);
+        leftPane.setMinWidth(260);
+        leftPane.getStyleClass().add("chat-sidebar");
+
+        Label peerTitle = new Label("Select a conversation");
+        peerTitle.getStyleClass().add("audit-target");
+        Label peerCourses = new Label("Choose a contact from the left to view or send messages.");
+        peerCourses.getStyleClass().add("audit-actor");
+        peerCourses.setWrapText(true);
+        Button loadOlderBtn = button("Load older", "quiet-button", null);
+        loadOlderBtn.setVisible(false);
+        loadOlderBtn.setManaged(false);
+        Region headSpacer = new Region();
+        HBox.setHgrow(headSpacer, Priority.ALWAYS);
+        HBox threadHeader = new HBox(10, new VBox(2, peerTitle, peerCourses), headSpacer, loadOlderBtn);
+        threadHeader.setAlignment(Pos.CENTER_LEFT);
+        threadHeader.setPadding(new Insets(12, 16, 10, 16));
+
+        VBox messageBox = new VBox(8);
+        messageBox.setPadding(new Insets(12, 16, 12, 16));
+        ScrollPane msgScroll = new ScrollPane(messageBox);
+        msgScroll.setFitToWidth(true);
+        msgScroll.getStyleClass().add("audit-timeline-scroll");
+        VBox.setVgrow(msgScroll, Priority.ALWAYS);
+
+        TextField input = field("Type a message (max 2000 characters)...");
+        input.setMaxWidth(Double.MAX_VALUE);
+        HBox.setHgrow(input, Priority.ALWAYS);
+        Button sendBtn = button("Send", "primary-button", UiIcons.send("#ffffff"));
+        input.setDisable(true);
+        sendBtn.setDisable(true);
+
+        HBox composer = new HBox(10, input, sendBtn);
+        composer.setAlignment(Pos.CENTER_LEFT);
+        composer.setPadding(new Insets(10, 16, 12, 16));
+
+        VBox rightPane = new VBox(threadHeader, new Separator(), msgScroll, new Separator(), composer);
+        HBox.setHgrow(rightPane, Priority.ALWAYS);
+
+        HBox split = new HBox(leftPane, rightPane);
+        split.getStyleClass().add("chat-pane");
+        VBox.setVgrow(split, Priority.ALWAYS);
+
+        final AtomicInteger activePeerId = new AtomicInteger(0);
+        final java.util.concurrent.atomic.AtomicLong activeConvId = new java.util.concurrent.atomic.AtomicLong(0);
+        final AtomicInteger msgLimit = new AtomicInteger(30);
+        final AtomicBoolean updatingList = new AtomicBoolean(false);
+        final int myUserId = num(user, "user_id");
+
+        convList.setCellFactory(lv -> new ListCell<>() {
+            @Override
+            protected void updateItem(Map<String, Object> item, boolean empty) {
+                super.updateItem(item, empty);
+                if (empty || item == null) {
+                    setGraphic(null);
+                    setText(null);
+                    return;
+                }
+                Label name = new Label(str(item, "peer_name"));
+                name.getStyleClass().add("audit-target");
+                Label roleLbl = new Label(str(item, "peer_role"));
+                roleLbl.getStyleClass().addAll("audit-pill", "audit-pill-entity");
+                Region sp = new Region();
+                HBox.setHgrow(sp, Priority.ALWAYS);
+                HBox top = new HBox(6, name, roleLbl, sp);
+                int unread = num(item, "unread_count");
+                if (unread > 0) {
+                    Label badge = new Label(String.valueOf(unread));
+                    badge.getStyleClass().add("chat-unread-pill");
+                    top.getChildren().add(badge);
+                }
+                top.setAlignment(Pos.CENTER_LEFT);
+
+                Label coursesLbl = new Label(str(item, "shared_courses"));
+                coursesLbl.getStyleClass().add("audit-actor");
+                String preview = str(item, "last_message");
+                String time = str(item, "last_sent_at");
+                Label lastLbl = new Label(preview.isBlank() ? "No messages yet" : preview);
+                lastLbl.getStyleClass().add("audit-desc");
+                Label timeLbl = new Label(time);
+                timeLbl.getStyleClass().add("audit-time");
+                HBox bottom = new HBox(6, lastLbl, new Region(), timeLbl);
+                HBox.setHgrow(bottom.getChildren().get(1), Priority.ALWAYS);
+                bottom.setAlignment(Pos.CENTER_LEFT);
+
+                VBox cellBox = new VBox(3, top, coursesLbl, bottom);
+                setGraphic(cellBox);
+                setText(null);
+            }
+        });
+
+        Runnable renderEmptyThread = () -> {
+            messageBox.getChildren().clear();
+            Label emptyLbl = new Label("No messages yet. Say hello below!");
+            emptyLbl.getStyleClass().add("audit-actor");
+            messageBox.getChildren().add(emptyLbl);
+        };
+
+        Runnable loadMessages = () -> {
+            int peerId = activePeerId.get();
+            long convId = activeConvId.get();
+            if (peerId < 1 && convId < 1) {
+                return;
+            }
+            Map<String, Object> req = new HashMap<>();
+            req.put("conversationId", convId);
+            req.put("peerUserId", peerId);
+            req.put("limit", msgLimit.get());
+            req.put("offset", 0);
+            async(ActionType.GET_CHAT_MESSAGES, req, v -> {
+                Map<String, Object> payload = cast(v);
+                long resolvedConvId = payload.get("conversationId") instanceof Number n ? n.longValue() : 0L;
+                activeConvId.set(resolvedConvId);
+                boolean hasMore = Boolean.TRUE.equals(payload.get("hasMore"));
+                loadOlderBtn.setVisible(hasMore);
+                loadOlderBtn.setManaged(hasMore);
+
+                List<Map<String, Object>> items = castList(payload.get("items"));
+                messageBox.getChildren().clear();
+                if (items.isEmpty()) {
+                    renderEmptyThread.run();
+                } else {
+                    for (Map<String, Object> m : items) {
+                        boolean mine = num(m, "sender_user_id") == myUserId;
+                        Label body = new Label(str(m, "content"));
+                        body.setWrapText(true);
+                        body.setMaxWidth(480);
+
+                        String metaText = str(m, "sent_at");
+                        if (mine) {
+                            metaText += Boolean.TRUE.equals(m.get("is_read")) ? "  •  Read" : "  •  Sent";
+                        }
+                        Label meta = new Label(metaText);
+                        meta.getStyleClass().add(mine ? "chat-bubble-sent-meta" : "chat-bubble-recv-meta");
+
+                        VBox bubble = new VBox(4, body, meta);
+                        bubble.getStyleClass().add(mine ? "chat-bubble-sent" : "chat-bubble-recv");
+
+                        HBox row = new HBox(bubble);
+                        row.setAlignment(mine ? Pos.CENTER_RIGHT : Pos.CENTER_LEFT);
+                        messageBox.getChildren().add(row);
+                    }
+                    Platform.runLater(() -> msgScroll.setVvalue(1.0));
+                }
+            }, this::error);
+        };
+
+        Runnable loadConversations = () -> async(ActionType.GET_CHAT_CONVERSATIONS, Map.of(), v -> {
+            Map<String, Object> payload = cast(v);
+            List<Map<String, Object>> convs = castList(payload.get("conversations"));
+            updatingList.set(true);
+            try {
+                int selectedPeer = activePeerId.get();
+                convList.setItems(FXCollections.observableArrayList(convs));
+                if (selectedPeer > 0) {
+                    for (int i = 0; i < convs.size(); i++) {
+                        if (num(convs.get(i), "peer_user_id") == selectedPeer) {
+                            convList.getSelectionModel().select(i);
+                            break;
+                        }
+                    }
+                }
+            } finally {
+                updatingList.set(false);
+            }
+        }, this::error);
+
+        convList.getSelectionModel().selectedItemProperty().addListener((obs, oldSel, sel) -> {
+            if (updatingList.get() || sel == null) {
+                return;
+            }
+            activePeerId.set(num(sel, "peer_user_id"));
+            long cid = sel.get("conversation_id") instanceof Number n ? n.longValue() : 0L;
+            activeConvId.set(cid);
+            msgLimit.set(30);
+            peerTitle.setText(str(sel, "peer_name") + " (" + str(sel, "peer_role") + ")");
+            peerCourses.setText("Courses: " + str(sel, "shared_courses"));
+            input.setDisable(false);
+            sendBtn.setDisable(false);
+            loadMessages.run();
+            loadConversations.run();
+        });
+
+        Runnable sendAction = () -> {
+            String text = input.getText();
+            if (text == null || text.trim().isEmpty()) {
+                return;
+            }
+            sendBtn.setDisable(true);
+            Map<String, Object> req = new HashMap<>();
+            req.put("conversationId", activeConvId.get());
+            req.put("peerUserId", activePeerId.get());
+            req.put("content", text);
+            async(ActionType.SEND_CHAT_MESSAGE, req, v -> {
+                input.clear();
+                sendBtn.setDisable(false);
+                Map<String, Object> sent = cast(v);
+                if (sent.get("conversation_id") instanceof Number n) {
+                    activeConvId.set(n.longValue());
+                }
+                loadMessages.run();
+                loadConversations.run();
+            }, err -> {
+                sendBtn.setDisable(false);
+                error(err);
+            });
+        };
+
+        sendBtn.setOnAction(e -> sendAction.run());
+        input.setOnAction(e -> sendAction.run());
+        refreshConvsBtn.setOnAction(e -> {
+            loadConversations.run();
+            if (activePeerId.get() > 0) {
+                loadMessages.run();
+            }
+        });
+        loadOlderBtn.setOnAction(e -> {
+            msgLimit.addAndGet(30);
+            loadMessages.run();
+        });
+
+        if (chatPoller != null) {
+            chatPoller.stop();
+        }
+        chatPoller = new Timeline(new KeyFrame(Duration.seconds(5), e -> {
+            if (connection != null && user != null && tabs != null && tabs.getSelectionModel().getSelectedItem() == tab) {
+                loadConversations.run();
+                if (activePeerId.get() > 0) {
+                    loadMessages.run();
+                }
+            }
+        }));
+        chatPoller.setCycleCount(Timeline.INDEFINITE);
+        chatPoller.play();
+
+        root.getChildren().add(split);
+        tab.setContent(root);
+        loadConversations.run();
+        return tab;
+    }
+
+    private Tab buildNotificationsTab(String role) {
+        Tab tab = tab("Notifications");
+        VBox root = page("Notifications", "Updates when grades are published, course details change, or messages arrive.");
+
+        Label countLabel = resultCountLabel();
+        Button markAllBtn = button("Mark all as read", "quiet-button", UiIcons.grades("#2d5547"));
+        Button refreshBtn = button("Refresh", "quiet-button", UiIcons.refresh("#2d5547"));
+
+        VBox listBox = new VBox(10);
+        listBox.setPadding(new Insets(4, 2, 12, 2));
+
+        Button loadMoreBtn = button("Load older notifications", "quiet-button", null);
+        loadMoreBtn.setVisible(false);
+        loadMoreBtn.setManaged(false);
+        HBox footerRow = new HBox(loadMoreBtn);
+        footerRow.setAlignment(Pos.CENTER);
+        footerRow.setPadding(new Insets(8, 0, 4, 0));
+
+        ScrollPane scroll = new ScrollPane(new VBox(8, listBox, footerRow));
+        scroll.setFitToWidth(true);
+        scroll.getStyleClass().add("audit-timeline-scroll");
+        VBox.setVgrow(scroll, Priority.ALWAYS);
+
+        final int pageSize = 25;
+        final AtomicInteger offset = new AtomicInteger(0);
+        final AtomicInteger shown = new AtomicInteger(0);
+
+        final Runnable[] reloadRef = new Runnable[1];
+        java.util.function.Consumer<Boolean> loadNotifs = append -> {
+            if (!append) {
+                offset.set(0);
+            }
+            async(ActionType.GET_NOTIFICATIONS, Map.of("limit", pageSize, "offset", offset.get()), v -> {
+                Map<String, Object> payload = cast(v);
+                List<Map<String, Object>> items = castList(payload.get("items"));
+                long total = payload.get("total") instanceof Number n ? n.longValue() : items.size();
+                int unread = num(payload, "unreadCount");
+                boolean hasMore = Boolean.TRUE.equals(payload.get("hasMore"));
+
+                if (notifNavBtn != null) {
+                    notifNavBtn.setText(unread > 0 ? "Notifications (" + unread + ")" : "Notifications");
+                }
+                markAllBtn.setDisable(unread == 0);
+
+                if (!append) {
+                    listBox.getChildren().clear();
+                    shown.set(0);
+                }
+
+                if (items.isEmpty() && shown.get() == 0) {
+                    VBox emptyBox = new VBox(6);
+                    emptyBox.getStyleClass().add("audit-empty");
+                    Label emptyTitle = new Label("You are all caught up");
+                    emptyTitle.getStyleClass().add("audit-target");
+                    Label emptySub = new Label("Grade publications, course updates, and message alerts will appear here.");
+                    emptySub.getStyleClass().add("audit-actor");
+                    emptyBox.getChildren().addAll(emptyTitle, emptySub);
+                    listBox.getChildren().add(emptyBox);
+                } else {
+                    for (Map<String, Object> item : items) {
+                        listBox.getChildren().add(notificationCard(item, role, reloadRef[0]));
+                    }
+                    shown.addAndGet(items.size());
+                }
+
+                offset.set(shown.get());
+                countLabel.setText("Showing " + shown.get() + " of " + total + " notifications (" + unread + " unread)");
+                loadMoreBtn.setVisible(hasMore);
+                loadMoreBtn.setManaged(hasMore);
+            }, this::error);
+        };
+        reloadRef[0] = () -> loadNotifs.accept(false);
+
+        refreshBtn.setOnAction(e -> loadNotifs.accept(false));
+        loadMoreBtn.setOnAction(e -> loadNotifs.accept(true));
+        markAllBtn.setOnAction(e -> async(ActionType.MARK_ALL_NOTIFICATIONS_READ, Map.of(), v -> loadNotifs.accept(false), this::error));
+
+        tab.setOnSelectionChanged(e -> {
+            if (tab.isSelected()) {
+                loadNotifs.accept(false);
+            }
+        });
+
+        root.getChildren().addAll(actionRow(countLabel, markAllBtn, refreshBtn), scroll);
+        tab.setContent(root);
+        loadNotifs.accept(false);
+        return tab;
+    }
+
+    private HBox notificationCard(Map<String, Object> item, String role, Runnable reload) {
+        String type = str(item, "notification_type");
+        boolean isRead = Boolean.TRUE.equals(item.get("is_read"));
+        long notifId = item.get("notification_id") instanceof Number n ? n.longValue() : 0L;
+
+        Node icon;
+        String pillText;
+        String pillStyle;
+        switch (type) {
+            case "GRADE_PUBLISHED" -> {
+                icon = UiIcons.grades("#1e6b43");
+                pillText = "GRADE";
+                pillStyle = "audit-pill-create";
+            }
+            case "CHAT_MESSAGE" -> {
+                icon = UiIcons.chat("#1d4ed8");
+                pillText = "CHAT";
+                pillStyle = "audit-pill-update";
+            }
+            default -> {
+                icon = UiIcons.courses("#355e50");
+                pillText = "COURSE";
+                pillStyle = "audit-pill-entity";
+            }
+        }
+
+        StackPane badge = new StackPane(icon);
+        badge.getStyleClass().addAll("audit-badge", "audit-badge-create");
+
+        Label typePill = new Label(pillText);
+        typePill.getStyleClass().addAll("audit-pill", pillStyle);
+        Label titleLbl = new Label(str(item, "title"));
+        titleLbl.getStyleClass().add("audit-target");
+
+        Region spacer = new Region();
+        HBox.setHgrow(spacer, Priority.ALWAYS);
+        Label timeLbl = new Label(str(item, "created_at"));
+        timeLbl.getStyleClass().add("audit-time");
+
+        HBox top = new HBox(8, typePill, titleLbl);
+        if (!isRead) {
+            Label newPill = new Label("NEW");
+            newPill.getStyleClass().add("chat-unread-pill");
+            top.getChildren().add(newPill);
+        }
+        top.getChildren().addAll(spacer, timeLbl);
+        top.setAlignment(Pos.CENTER_LEFT);
+
+        Label descLbl = new Label(str(item, "description"));
+        descLbl.getStyleClass().add("audit-desc");
+        descLbl.setMaxWidth(Double.MAX_VALUE);
+
+        HBox actions = new HBox(8);
+        actions.setAlignment(Pos.CENTER_LEFT);
+        if (!isRead && notifId > 0) {
+            Button markBtn = button("Mark read", "quiet-button", null);
+            markBtn.setOnAction(e -> async(ActionType.MARK_NOTIFICATION_READ, Map.of("notificationId", notifId), v -> reload.run(), this::error));
+            actions.getChildren().add(markBtn);
+        }
+        String navTarget = switch (type) {
+            case "GRADE_PUBLISHED" -> "STUDENT".equals(role) ? "Grades" : null;
+            case "CHAT_MESSAGE" -> "Chat";
+            default -> "STUDENT".equals(role) ? "My courses" : "INSTRUCTOR".equals(role) ? "Assigned courses" : "Courses";
+        };
+        if (navTarget != null) {
+            Button goBtn = button("Open " + navTarget, "quiet-button", null);
+            goBtn.setOnAction(e -> {
+                if (!isRead && notifId > 0) {
+                    async(ActionType.MARK_NOTIFICATION_READ, Map.of("notificationId", notifId), v -> reload.run(), this::error);
+                }
+                selectTabByPrefix(navTarget);
+            });
+            actions.getChildren().add(goBtn);
+        }
+
+        VBox content = new VBox(5, top, descLbl, actions);
+        HBox.setHgrow(content, Priority.ALWAYS);
+
+        HBox card = new HBox(12, badge, content);
+        card.setAlignment(Pos.TOP_LEFT);
+        card.getStyleClass().add(isRead ? "notif-card-read" : "notif-card-unread");
+        return card;
+    }
+
+    private void selectTabByPrefix(String titlePrefix) {
+        if (tabs == null || titlePrefix == null) {
+            return;
+        }
+        for (Tab t : tabs.getTabs()) {
+            if (t.getText() != null && t.getText().startsWith(titlePrefix)) {
+                tabs.getSelectionModel().select(t);
+                return;
+            }
+        }
     }
 
     private Tab buildAuditLogTab() {
@@ -1284,8 +1809,10 @@ public class ClientApp extends Application {
                 currentKeys.set(keys);
                 rebuildPreviewColumns(previewTable, keys, headers);
                 renderReportMetrics(metricsBox, castList(report.get("metrics")));
-                masterRows.setAll(castList(report.get("rows")));
+                List<Map<String, Object>> reportRows = castList(report.get("rows"));
+                masterRows.setAll(reportRows);
                 applyFilter.run();
+                autoFitTableColumns(previewTable, keys, reportRows);
             }, this::error);
         };
 
@@ -1324,7 +1851,7 @@ public class ClientApp extends Application {
                     }
                 }
             });
-            configureColumnWidths(col, key);
+            configureColumnWidths(col);
             tableView.getColumns().add(col);
         }
     }
@@ -1651,6 +2178,12 @@ public class ClientApp extends Application {
             table.setPlaceholder(new Label("No " + noun + " available yet."));
         } else if (shown == 0) {
             table.setPlaceholder(new Label("No " + noun + " match your current search and filters."));
+        } else {
+            Object rawKeys = table.getProperties().get("columnKeys");
+            if (rawKeys instanceof List<?> list) {
+                List<String> keys = list.stream().map(o -> Objects.toString(o, "")).toList();
+                autoFitTableColumns(table, keys, master);
+            }
         }
     }
 
@@ -1756,6 +2289,7 @@ public class ClientApp extends Application {
         TableView<Map<String, Object>> t = new TableView<>();
         t.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY_ALL_COLUMNS);
         t.setPlaceholder(new Label("Nothing to show yet"));
+        t.getProperties().put("columnKeys", List.of(keys));
         for (int i = 0; i < keys.length; i++) {
             final String key = keys[i];
             TableColumn<Map<String, Object>, Object> c = new TableColumn<>(names[i]);
@@ -1776,45 +2310,65 @@ public class ClientApp extends Application {
                     }
                 }
             });
-            configureColumnWidths(c, key);
+            configureColumnWidths(c);
             t.getColumns().add(c);
         }
         VBox.setVgrow(t, Priority.ALWAYS);
         return t;
     }
 
-    private static void configureColumnWidths(TableColumn<Map<String, Object>, Object> col, String key) {
-        if (key == null) {
-            col.setMinWidth(90);
+    private static void configureColumnWidths(TableColumn<Map<String, Object>, Object> col) {
+        String title = col.getText() == null ? "" : col.getText();
+        double base = Math.max(68.0, title.length() * 8.2 + 28.0);
+        col.setMinWidth(Math.min(base, 65.0));
+        col.setPrefWidth(base);
+        col.setMaxWidth(Double.MAX_VALUE);
+    }
+
+    private static void autoFitTableColumns(
+            TableView<Map<String, Object>> table,
+            List<String> keys,
+            List<Map<String, Object>> rows) {
+        if (table == null || keys == null || table.getColumns().isEmpty()) {
             return;
         }
-        if (key.equals("id") || key.endsWith("_id") || key.equals("academic_year") || key.equals("grade")) {
-            col.setMinWidth(60);
-            col.setPrefWidth(75);
-            col.setMaxWidth(95);
-        } else if (key.equals("capacity")
-                || key.equals("enrolled")
-                || key.equals("enrolled_count")
-                || key.equals("available_seats")
-                || key.equals("seats_available")
-                || key.equals("score")
-                || key.equals("total_users")
-                || key.equals("active_connections")) {
-            col.setMinWidth(85);
-            col.setPrefWidth(115);
-            col.setMaxWidth(145);
-        } else if (key.equals("description")
-                || key.equals("course_name")
-                || key.equals("full_name")
-                || key.equals("email")
-                || key.equals("schedule")
-                || key.equals("instructor_name")) {
-            col.setMinWidth(135);
-            col.setPrefWidth(230);
-        } else {
-            col.setMinWidth(95);
-            col.setPrefWidth(140);
+        int colCount = Math.min(keys.size(), table.getColumns().size());
+        double[] desired = new double[colCount];
+        double totalDesired = 0.0;
+        int sampleLimit = Math.min(rows == null ? 0 : rows.size(), 80);
+
+        for (int i = 0; i < colCount; i++) {
+            String key = keys.get(i);
+            String header = Objects.toString(table.getColumns().get(i).getText(), "");
+            int maxChars = header.length();
+            for (int r = 0; r < sampleLimit; r++) {
+                Map<String, Object> row = rows.get(r);
+                if (row != null) {
+                    int len = Objects.toString(row.get(key), "").length();
+                    if (len > maxChars) {
+                        maxChars = len;
+                    }
+                }
+            }
+            int capped = Math.min(maxChars, 44);
+            double w = Math.max(64.0, capped * 8.0 + 28.0);
+            desired[i] = w;
+            totalDesired += w;
         }
+
+        final double finalTotal = totalDesired;
+        Runnable apply = () -> {
+            double available = table.getWidth() - 18.0;
+            double scale = (available > 200.0 && finalTotal > 0.0) ? (available / finalTotal) : 1.0;
+            for (int i = 0; i < colCount; i++) {
+                TableColumn<Map<String, Object>, ?> col = table.getColumns().get(i);
+                double w = Math.max(58.0, Math.round(desired[i] * scale));
+                col.setMinWidth(Math.min(w, 60.0));
+                col.setPrefWidth(w);
+                col.setMaxWidth(Double.MAX_VALUE);
+            }
+        };
+        Platform.runLater(apply);
     }
 
     private static boolean isNumericCell(String key, Object val) {
@@ -1926,6 +2480,7 @@ public class ClientApp extends Application {
     @Override
     public void stop() {
         stopConnectedUsersPoller();
+        stopUnreadPoller();
         if (connection != null) {
             connection.close();
         }

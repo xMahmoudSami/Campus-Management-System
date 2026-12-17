@@ -7,26 +7,75 @@ import java.sql.SQLException;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 public class GradeDAO {
     public void save(int enrollmentId, String grade, String remarks) throws SQLException {
+        String lookup = "SELECT s.user_id AS student_user_id, c.course_id, c.course_name, "
+                + "g.grade AS old_grade, g.remarks AS old_remarks "
+                + "FROM Enrollments e "
+                + "JOIN Students s ON s.student_id = e.student_id "
+                + "JOIN Courses c ON c.course_id = e.course_id "
+                + "LEFT JOIN Grades g ON g.enrollment_id = e.enrollment_id "
+                + "WHERE e.enrollment_id = ? AND e.status = 'ACTIVE' FOR UPDATE";
         String sql = "INSERT INTO Grades(enrollment_id, grade, remarks) "
                 + "SELECT ?, ?, ? FROM Enrollments WHERE enrollment_id = ? AND status = 'ACTIVE' "
                 + "ON DUPLICATE KEY UPDATE grade = VALUES(grade), remarks = VALUES(remarks)";
         try (Connection c = DatabaseConnection.open()) {
             c.setAutoCommit(false);
-            try (PreparedStatement p = c.prepareStatement(sql)) {
-                p.setInt(1, enrollmentId);
-                p.setString(2, grade);
-                p.setString(3, remarks);
-                p.setInt(4, enrollmentId);
-                if (p.executeUpdate() == 0) {
-                    throw new SQLException("Active enrollment not found");
+            try {
+                int studentUserId;
+                int courseId;
+                String courseName;
+                String oldGrade;
+                String oldRemarks;
+                try (PreparedStatement info = c.prepareStatement(lookup)) {
+                    info.setInt(1, enrollmentId);
+                    try (ResultSet r = info.executeQuery()) {
+                        if (!r.next()) {
+                            throw new SQLException("Active enrollment not found");
+                        }
+                        studentUserId = r.getInt("student_user_id");
+                        courseId = r.getInt("course_id");
+                        courseName = Objects.toString(r.getString("course_name"), "Course");
+                        oldGrade = Objects.toString(r.getString("old_grade"), "");
+                        oldRemarks = Objects.toString(r.getString("old_remarks"), "");
+                    }
+                }
+
+                try (PreparedStatement p = c.prepareStatement(sql)) {
+                    p.setInt(1, enrollmentId);
+                    p.setString(2, grade);
+                    p.setString(3, remarks);
+                    p.setInt(4, enrollmentId);
+                    if (p.executeUpdate() == 0) {
+                        throw new SQLException("Active enrollment not found");
+                    }
+                }
+
+                String newGrade = Objects.toString(grade, "").trim();
+                String newRemarks = Objects.toString(remarks, "").trim();
+                boolean changed = !Objects.equals(oldGrade, newGrade) || !Objects.equals(oldRemarks, newRemarks);
+                if (!newGrade.isBlank() && changed) {
+                    String desc = "Your grade (" + newGrade + ") for " + courseName + " has been published."
+                            + (newRemarks.isBlank() ? "" : " Remarks: " + newRemarks);
+                    NotificationDAO.create(
+                            c,
+                            studentUserId,
+                            "GRADE_PUBLISHED",
+                            "Grade published: " + courseName,
+                            desc,
+                            "GRADE",
+                            (long) courseId
+                    );
                 }
                 c.commit();
             } catch (SQLException e) {
                 c.rollback();
                 throw e;
+            } catch (RuntimeException e) {
+                c.rollback();
+                throw new SQLException(e);
             }
         }
     }
