@@ -1,0 +1,13 @@
+# Copy this file to application.properties (already in .gitignore) and fill in your local settings.
+# Environment variables (UNIVERSITY_DB_*, UNIVERSITY_TLS_*) take precedence if set.
+
+# --- Database (MySQL 8.0+) ---
+db.url=jdbc:mysql://localhost:3306/university_db?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC
+db.user=root
+db.password=
+
+# --- TLS (Server Keystore & Client Truststore) ---
+tls.keystore=certs/server-keystore.p12
+tls.keystore.password=
+tls.truststore=certs/client-truststore.p12
+tls.truststore.password=

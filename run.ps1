@@ -96,15 +96,15 @@ try {
     }
     Write-Host 'MySQL (uni-db) is reachable on 127.0.0.1:3306.'
 
-    Write-Host '[3/6] Validating local database configuration...'
-    $dbPropPath = @(
-        (Join-Path $projectRoot 'db.properties'),
-        (Join-Path $projectRoot 'server\db.properties')
+    Write-Host '[3/6] Validating local configuration (application.properties)...'
+    $appPropPath = @(
+        (Join-Path $projectRoot 'application.properties'),
+        (Join-Path $projectRoot 'server\application.properties')
     ) | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
 
-    if ($dbPropPath) {
-        $props = @{}
-        foreach ($line in (Get-Content -LiteralPath $dbPropPath)) {
+    $props = @{}
+    if ($appPropPath) {
+        foreach ($line in (Get-Content -LiteralPath $appPropPath)) {
             $trimmed = $line.Trim()
             if (-not $trimmed -or $trimmed.StartsWith('#')) { continue }
             $idx = $trimmed.IndexOf('=')
@@ -112,35 +112,24 @@ try {
                 $props[$trimmed.Substring(0, $idx).Trim()] = $trimmed.Substring($idx + 1).Trim()
             }
         }
-        if ([string]::IsNullOrWhiteSpace($props['db.url']) -or
-            [string]::IsNullOrWhiteSpace($props['db.user']) -or
-            [string]::IsNullOrWhiteSpace($props['db.password'])) {
-            throw "Incomplete database settings in '$dbPropPath'. Ensure db.url, db.user, and db.password are set."
-        }
-    } elseif ([string]::IsNullOrWhiteSpace($env:UNIVERSITY_DB_PASSWORD)) {
-        throw 'No db.properties file found and UNIVERSITY_DB_PASSWORD is not set. Copy db.properties.example to db.properties.'
     }
 
-    $tlsPropPath = Join-Path $projectRoot 'tls.properties'
-    if (Test-Path -LiteralPath $tlsPropPath -PathType Leaf) {
-        $tlsProps = @{}
-        foreach ($line in (Get-Content -LiteralPath $tlsPropPath)) {
-            $trimmed = $line.Trim()
-            if (-not $trimmed -or $trimmed.StartsWith('#')) { continue }
-            $idx = $trimmed.IndexOf('=')
-            if ($idx -gt 0) {
-                $tlsProps[$trimmed.Substring(0, $idx).Trim()] = $trimmed.Substring($idx + 1).Trim()
-            }
-        }
-        if ([string]::IsNullOrWhiteSpace($tlsProps['tls.keystore']) -or
-            [string]::IsNullOrWhiteSpace($tlsProps['tls.keystore.password']) -or
-            [string]::IsNullOrWhiteSpace($tlsProps['tls.truststore']) -or
-            [string]::IsNullOrWhiteSpace($tlsProps['tls.truststore.password'])) {
-            throw "Incomplete TLS settings in '$tlsPropPath'. Ensure tls.keystore, tls.keystore.password, tls.truststore, and tls.truststore.password are set."
-        }
-    } elseif ([string]::IsNullOrWhiteSpace($env:UNIVERSITY_TLS_KEYSTORE_PASSWORD) -or
-              [string]::IsNullOrWhiteSpace($env:UNIVERSITY_TLS_TRUSTSTORE_PASSWORD)) {
-        throw 'No tls.properties file found and TLS environment variables are not set. Generate certificates and copy tls.properties.example to tls.properties.'
+    $hasDbConfig = (-not [string]::IsNullOrWhiteSpace($props['db.url']) -and
+                    -not [string]::IsNullOrWhiteSpace($props['db.user']) -and
+                    -not [string]::IsNullOrWhiteSpace($props['db.password'])) -or
+                   (-not [string]::IsNullOrWhiteSpace($env:UNIVERSITY_DB_PASSWORD))
+    if (-not $hasDbConfig) {
+        throw 'Database settings are missing. Copy application.properties.example to application.properties and set db.url, db.user, and db.password (or set UNIVERSITY_DB_PASSWORD).'
+    }
+
+    $hasTlsConfig = (-not [string]::IsNullOrWhiteSpace($props['tls.keystore']) -and
+                     -not [string]::IsNullOrWhiteSpace($props['tls.keystore.password']) -and
+                     -not [string]::IsNullOrWhiteSpace($props['tls.truststore']) -and
+                     -not [string]::IsNullOrWhiteSpace($props['tls.truststore.password'])) -or
+                    (-not [string]::IsNullOrWhiteSpace($env:UNIVERSITY_TLS_KEYSTORE_PASSWORD) -and
+                     -not [string]::IsNullOrWhiteSpace($env:UNIVERSITY_TLS_TRUSTSTORE_PASSWORD))
+    if (-not $hasTlsConfig) {
+        throw 'TLS settings are missing. Generate certificates and set tls.keystore, tls.keystore.password, tls.truststore, and tls.truststore.password in application.properties (or set UNIVERSITY_TLS_* environment variables).'
     }
 
     Write-Host '[4/6] Building and installing Maven modules...'

@@ -8,5 +8,6 @@ public final class InstructorDashboardController {
     private final ClientApp app;
     @FXML private TabPane tabs;
     public InstructorDashboardController(ClientApp app) { this.app = app; }
-    @FXML private void initialize() { app.showInstructorTabs(tabs); }
+    @FXML
+    public void initialize() { app.showInstructorTabs(tabs); }
 }

@@ -1,7 +1,0 @@
-# Copy this file to tls.properties (already in .gitignore) and fill in your TLS keystore/truststore paths and passwords.
-# Environment variables (UNIVERSITY_TLS_KEYSTORE, UNIVERSITY_TLS_KEYSTORE_PASSWORD,
-# UNIVERSITY_TLS_TRUSTSTORE, UNIVERSITY_TLS_TRUSTSTORE_PASSWORD) take precedence if set.
-tls.keystore=certs/server-keystore.p12
-tls.keystore.password=
-tls.truststore=certs/client-truststore.p12
-tls.truststore.password=

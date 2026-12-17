@@ -196,6 +196,10 @@ public class ClientHandler implements Runnable {
                 require(role, "ADMIN");
                 data = admin.reports();
             }
+            case CHANGE_PASSWORD -> {
+                auth.changePassword(u, str(p, "username"), rawStr(p, "newPassword"));
+                msg = "Password updated";
+            }
             default -> throw new SQLException("Unsupported operation: " + r.action());
         }
 

@@ -16,7 +16,8 @@ public final class LoginController {
 
     public LoginController(ClientApp app) { this.app = app; }
 
-    @FXML private void submit() {
+    @FXML
+    public void submit() {
         app.submitLogin(username.getText(), password.getText(), status, signIn);
     }
 }

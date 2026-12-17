@@ -4,23 +4,33 @@ import com.university.client.controller.AdminDashboardController;
 import com.university.client.controller.InstructorDashboardController;
 import com.university.client.controller.LoginController;
 import com.university.client.controller.StudentDashboardController;
+import com.university.client.model.TableFilter;
 import com.university.client.network.ServerConnection;
 import com.university.shared.protocol.ActionType;
 import com.university.shared.protocol.Response;
+import javafx.animation.FillTransition;
 import javafx.application.Application;
+import javafx.application.Platform;
 import javafx.beans.property.SimpleObjectProperty;
 import javafx.collections.FXCollections;
+import javafx.collections.ObservableList;
+import javafx.collections.transformation.FilteredList;
+import javafx.collections.transformation.SortedList;
 import javafx.concurrent.Task;
 import javafx.fxml.FXMLLoader;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
+import javafx.scene.Group;
+import javafx.scene.Node;
 import javafx.scene.Parent;
 import javafx.scene.Scene;
 import javafx.scene.control.Alert;
 import javafx.scene.control.Button;
+import javafx.scene.control.ButtonBar;
 import javafx.scene.control.ButtonType;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Dialog;
+import javafx.scene.control.DialogPane;
 import javafx.scene.control.Label;
 import javafx.scene.control.ListCell;
 import javafx.scene.control.PasswordField;
@@ -31,13 +41,17 @@ import javafx.scene.control.TableCell;
 import javafx.scene.control.TableColumn;
 import javafx.scene.control.TableView;
 import javafx.scene.control.TextField;
+import javafx.scene.control.Tooltip;
 import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.GridPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
+import javafx.scene.paint.Color;
+import javafx.scene.shape.SVGPath;
 import javafx.stage.Stage;
+import javafx.util.Duration;
 
 import java.io.IOException;
 import java.util.HashMap;
@@ -46,8 +60,12 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
+import java.util.function.Supplier;
 
 public class ClientApp extends Application {
+    private static final String STYLESHEET = "/com/university/client/view/styles.css";
+
     private Stage stage;
     private ServerConnection connection;
     private Map<String, Object> user;
@@ -58,10 +76,10 @@ public class ClientApp extends Application {
     public void start(Stage stage) {
         this.stage = stage;
         stage.setTitle("Campus - Smart University");
-        stage.setMinWidth(980);
-        stage.setMinHeight(660);
-        stage.setWidth(1240);
-        stage.setHeight(800);
+        stage.setMinWidth(1040);
+        stage.setMinHeight(680);
+        stage.setWidth(1280);
+        stage.setHeight(820);
         stage.getIcons().clear();
         login();
         stage.show();
@@ -118,7 +136,7 @@ public class ClientApp extends Application {
 
         VBox sidebar = new VBox(8);
         sidebar.setPadding(new Insets(26, 16, 20, 16));
-        sidebar.setPrefWidth(235);
+        sidebar.setPrefWidth(240);
         sidebar.getStyleClass().add("sidebar");
 
         Label brand = new Label("CAMPUS");
@@ -143,54 +161,97 @@ public class ClientApp extends Application {
             return;
         }
 
+        tabs.getStyleClass().add("workspace-tabs");
+
+        Map<Tab, Button> navButtons = new HashMap<>();
         for (Tab t : tabs.getTabs()) {
-            Button nav = new Button(t.getText());
+            Button nav = new Button(t.getText(), navIconForTab(t.getText()));
             nav.getStyleClass().add("nav-button");
             nav.setMaxWidth(Double.MAX_VALUE);
             nav.setOnAction(e -> tabs.getSelectionModel().select(t));
             sidebar.getChildren().add(nav);
+            navButtons.put(t, nav);
         }
+
+        Runnable syncActiveNav = () -> {
+            Tab selected = tabs.getSelectionModel().getSelectedItem();
+            for (var entry : navButtons.entrySet()) {
+                Button btn = entry.getValue();
+                btn.getStyleClass().remove("nav-button-active");
+                if (entry.getKey() == selected) {
+                    btn.getStyleClass().add("nav-button-active");
+                }
+            }
+        };
+        tabs.getSelectionModel().selectedItemProperty().addListener((obs, oldTab, newTab) -> syncActiveNav.run());
+        syncActiveNav.run();
 
         Region push = new Region();
         VBox.setVgrow(push, Priority.ALWAYS);
 
-        Label initials = new Label(name.isBlank() ? "U" : name.substring(0, 1).toUpperCase());
+        Label initials = new Label(name.isBlank() ? "U" : name.substring(0, 1).toUpperCase(Locale.ROOT));
         initials.getStyleClass().add("avatar");
-        Label identity = new Label(name + "\n" + (role == null ? "" : role.toLowerCase(Locale.ROOT)));
+        String roleLabel = role == null ? "" : role.toLowerCase(Locale.ROOT);
+        Label identity = new Label(name + "\n" + roleLabel);
         identity.getStyleClass().add("identity");
-        HBox profile = new HBox(10, initials, identity);
-        profile.setAlignment(Pos.CENTER_LEFT);
-        sidebar.getChildren().addAll(push, new Separator(), profile);
 
-        HBox top = new HBox();
-        top.setPadding(new Insets(18, 30, 18, 30));
-        top.setAlignment(Pos.CENTER_LEFT);
-        top.getStyleClass().add("topbar");
+        Region profileSpacer = new Region();
+        HBox.setHgrow(profileSpacer, Priority.ALWAYS);
 
-        VBox greeting = new VBox(3);
-        Label pageTitle = new Label("Your campus, at a glance");
-        pageTitle.getStyleClass().add("top-title");
-        Label date = new Label("A little progress, every day.");
-        date.getStyleClass().add("muted");
-        greeting.getChildren().addAll(pageTitle, date);
+        Color defaultLogoutColor = Color.web("#9fb8aa");
+        Color hoverLogoutColor = Color.web("#ef5350");
+        SVGPath logoutIcon = UiIcons.logoutShape("#9fb8aa");
+        Group logoutGraphic = new Group(logoutIcon);
+        logoutGraphic.setMouseTransparent(true);
 
-        Region gap = new Region();
-        HBox.setHgrow(gap, Priority.ALWAYS);
-
-        Button signOut = button("Sign out", false);
+        Button signOut = new Button();
+        signOut.setGraphic(logoutGraphic);
+        signOut.getStyleClass().add("sidebar-logout-btn");
+        signOut.setTooltip(new Tooltip("Sign out"));
+        signOut.setAccessibleText("Sign out");
+        signOut.setOnMouseEntered(e -> {
+            FillTransition ft = new FillTransition(Duration.millis(150), logoutIcon, defaultLogoutColor, hoverLogoutColor);
+            ft.play();
+        });
+        signOut.setOnMouseExited(e -> {
+            FillTransition ft = new FillTransition(Duration.millis(150), logoutIcon, hoverLogoutColor, defaultLogoutColor);
+            ft.play();
+        });
         signOut.setOnAction(e -> async(
                 ActionType.LOGOUT,
                 Map.of(),
                 v -> resetToLogin(),
                 m -> resetToLogin()
         ));
-        top.getChildren().addAll(greeting, gap, signOut);
+
+        HBox profile = new HBox(10, initials, identity, profileSpacer, signOut);
+        profile.setAlignment(Pos.CENTER_LEFT);
+
+        Button changePasswordBtn = new Button("Change password", UiIcons.lock("#e2eee6"));
+        changePasswordBtn.getStyleClass().add("nav-button");
+        changePasswordBtn.setMaxWidth(Double.MAX_VALUE);
+        changePasswordBtn.setOnAction(e -> changePasswordDialog());
+
+        sidebar.getChildren().addAll(push, changePasswordBtn, new Separator(), profile);
 
         shell.setLeft(sidebar);
-        shell.setTop(top);
         shell.setCenter(workspace);
-        BorderPane.setMargin(workspace, new Insets(18, 28, 25, 28));
+        BorderPane.setMargin(workspace, new Insets(18, 26, 22, 26));
         stage.setScene(scene(shell));
+    }
+
+    private static Node navIconForTab(String title) {
+        String lower = title == null ? "" : title.toLowerCase(Locale.ROOT);
+        if (lower.contains("grade") || lower.contains("class")) {
+            return UiIcons.grades("#e2eee6");
+        }
+        if (lower.contains("people") || lower.contains("profile")) {
+            return UiIcons.users("#e2eee6");
+        }
+        if (lower.contains("report")) {
+            return UiIcons.reports("#e2eee6");
+        }
+        return UiIcons.courses("#e2eee6");
     }
 
     private void resetToLogin() {
@@ -242,82 +303,176 @@ public class ClientApp extends Application {
     }
 
     private void studentTabs() {
-        Tab courses = tab("Course catalog");
-        Tab mine = tab("My courses");
-        Tab grades = tab("Grades");
-        Tab profile = tab("Profile");
+        Tab coursesTab = tab("Course catalog");
+        Tab myCoursesTab = tab("My courses");
+        Tab gradesTab = tab("Grades");
+        Tab profileTab = tab("Profile");
 
-        VBox cv = page("Explore courses", "Find courses, review their schedule, and check available seats.");
-        TextField search = new TextField();
-        search.setPromptText("Search course or description");
-        TextField deptFilter = new TextField();
-        deptFilter.setPromptText("Department filter");
-        TableView<Map<String, Object>> table = table(
+        // --- Course Catalog ---
+        VBox cv = page("Explore courses", "Search by keyword, department, instructor, or seat availability.");
+        TextField catSearch = searchField("Search course, description, schedule, or instructor");
+        ComboBox<String> catDept = filterBox("Department", List.of(TableFilter.ALL));
+        ComboBox<String> catInstructor = filterBox("Instructor", List.of(TableFilter.ALL));
+        ComboBox<String> catAvail = filterBox("Availability", List.of(TableFilter.ALL, TableFilter.AVAILABLE_ONLY, TableFilter.FULL_ONLY));
+        Button catClear = button("Clear", "quiet-button", UiIcons.clear("#2d5547"));
+        Button catRefresh = button("Refresh", "quiet-button", UiIcons.refresh("#2d5547"));
+        Button registerBtn = button("Register selected", "primary-button", UiIcons.plus("#ffffff"));
+        Label catCount = resultCountLabel();
+
+        TableView<Map<String, Object>> catalogTable = table(
                 new String[]{"course_name", "description", "schedule", "instructor_name", "department", "seats_available", "enrolled_count"},
                 new String[]{"Course", "Description", "Schedule", "Instructor", "Department", "Seats available", "Enrolled"}
         );
-        Button find = button("Search", true);
-        Button register = button("Register selected", true);
-        HBox actions = new HBox(10, search, deptFilter, find, register);
-        actions.setAlignment(Pos.CENTER_LEFT);
-        HBox.setHgrow(search, Priority.ALWAYS);
-        HBox.setHgrow(deptFilter, Priority.ALWAYS);
-        cv.getChildren().addAll(actions, table);
-        courses.setContent(cv);
-
-        VBox mv = page("My courses", "Your current learning journey.");
-        TableView<Map<String, Object>> mt = table(
-                new String[]{"course_name", "instructor_name", "enrollment_date", "status", "grade"},
-                new String[]{"Course", "Instructor", "Enrolled", "Status", "Grade"}
+        ObservableList<Map<String, Object>> catalogMaster = FXCollections.observableArrayList();
+        FilteredList<Map<String, Object>> catalogFiltered = bindFilterable(
+                catalogTable,
+                catalogMaster,
+                catCount,
+                "courses",
+                () -> row -> TableFilter.matchesKeyword(row, catSearch.getText(),
+                        "course_name", "description", "schedule", "instructor_name", "department")
+                        && TableFilter.matchesExactOrAll(row, "department", catDept.getValue())
+                        && TableFilter.matchesExactOrAll(row, "instructor_name", catInstructor.getValue())
+                        && TableFilter.matchesAvailability(row, "seats_available", "capacity", "enrolled_count", catAvail.getValue())
         );
-        Button refresh = button("Refresh", false);
-        Button drop = button("Drop selected", false);
-        HBox mh = new HBox(10, refresh, drop);
-        mv.getChildren().addAll(mh, mt);
-        mine.setContent(mv);
 
+        Runnable applyCatFilter = () -> updateFilter(catalogFiltered, catalogTable, catalogMaster, catCount, "courses",
+                row -> TableFilter.matchesKeyword(row, catSearch.getText(),
+                        "course_name", "description", "schedule", "instructor_name", "department")
+                        && TableFilter.matchesExactOrAll(row, "department", catDept.getValue())
+                        && TableFilter.matchesExactOrAll(row, "instructor_name", catInstructor.getValue())
+                        && TableFilter.matchesAvailability(row, "seats_available", "capacity", "enrolled_count", catAvail.getValue()));
+
+        catSearch.textProperty().addListener((o, a, b) -> applyCatFilter.run());
+        catDept.setOnAction(e -> applyCatFilter.run());
+        catInstructor.setOnAction(e -> applyCatFilter.run());
+        catAvail.setOnAction(e -> applyCatFilter.run());
+        catClear.setOnAction(e -> {
+            catSearch.clear();
+            catDept.setValue(TableFilter.ALL);
+            catInstructor.setValue(TableFilter.ALL);
+            catAvail.setValue(TableFilter.ALL);
+            applyCatFilter.run();
+        });
+
+        HBox catFilters = filterBar(catSearch, catDept, catInstructor, catAvail, catClear);
+        HBox catActions = actionRow(catCount, catRefresh, registerBtn);
+        cv.getChildren().addAll(catFilters, catActions, catalogTable);
+        coursesTab.setContent(cv);
+
+        // --- My Courses ---
+        VBox mv = page("My courses", "Track your active registrations and drop courses when needed.");
+        TextField mySearch = searchField("Search enrolled course, instructor, or schedule");
+        ComboBox<String> myGradeStatus = filterBox("Grade status", List.of(TableFilter.ALL, TableFilter.GRADED_ONLY, TableFilter.PENDING_ONLY));
+        Button myClear = button("Clear", "quiet-button", UiIcons.clear("#2d5547"));
+        Button myRefresh = button("Refresh", "quiet-button", UiIcons.refresh("#2d5547"));
+        Button dropBtn = button("Drop selected", "danger-button", UiIcons.trash("#8f352f"));
+        Label myCount = resultCountLabel();
+
+        TableView<Map<String, Object>> myTable = table(
+                new String[]{"course_name", "schedule", "instructor_name", "enrollment_date", "status", "grade"},
+                new String[]{"Course", "Schedule", "Instructor", "Enrolled", "Status", "Grade"}
+        );
+        ObservableList<Map<String, Object>> myMaster = FXCollections.observableArrayList();
+        FilteredList<Map<String, Object>> myFiltered = bindFilterable(
+                myTable,
+                myMaster,
+                myCount,
+                "enrollments",
+                () -> row -> TableFilter.matchesKeyword(row, mySearch.getText(),
+                        "course_name", "schedule", "instructor_name", "status")
+                        && TableFilter.matchesGradeStatus(row, "grade", myGradeStatus.getValue())
+        );
+
+        Runnable applyMyFilter = () -> updateFilter(myFiltered, myTable, myMaster, myCount, "enrollments",
+                row -> TableFilter.matchesKeyword(row, mySearch.getText(),
+                        "course_name", "schedule", "instructor_name", "status")
+                        && TableFilter.matchesGradeStatus(row, "grade", myGradeStatus.getValue()));
+
+        mySearch.textProperty().addListener((o, a, b) -> applyMyFilter.run());
+        myGradeStatus.setOnAction(e -> applyMyFilter.run());
+        myClear.setOnAction(e -> {
+            mySearch.clear();
+            myGradeStatus.setValue(TableFilter.ALL);
+            applyMyFilter.run();
+        });
+
+        mv.getChildren().addAll(filterBar(mySearch, myGradeStatus, myClear), actionRow(myCount, myRefresh, dropBtn), myTable);
+        myCoursesTab.setContent(mv);
+
+        // --- Grades ---
         VBox gv = page("Your results", "Grades and instructor feedback in one place.");
-        TableView<Map<String, Object>> gt = table(
+        TextField gradeSearch = searchField("Search course, grade, or instructor remarks");
+        ComboBox<String> gradeStatus = filterBox("Status", List.of(TableFilter.ALL, TableFilter.GRADED_ONLY, TableFilter.PENDING_ONLY));
+        Button gradeClear = button("Clear", "quiet-button", UiIcons.clear("#2d5547"));
+        Button refreshGrades = button("Refresh", "quiet-button", UiIcons.refresh("#2d5547"));
+        Label gradeCount = resultCountLabel();
+
+        TableView<Map<String, Object>> gradeTable = table(
                 new String[]{"course_name", "grade", "remarks"},
                 new String[]{"Course", "Grade", "Instructor remarks"}
         );
-        Button refreshGrades = button("Refresh", false);
-        gv.getChildren().addAll(refreshGrades, gt);
-        grades.setContent(gv);
-
-        Runnable load = () -> async(
-                ActionType.GET_COURSES,
-                Map.of("keyword", search.getText(), "dept", deptFilter.getText()),
-                v -> setRows(table, v),
-                this::error
+        ObservableList<Map<String, Object>> gradeMaster = FXCollections.observableArrayList();
+        FilteredList<Map<String, Object>> gradeFiltered = bindFilterable(
+                gradeTable,
+                gradeMaster,
+                gradeCount,
+                "results",
+                () -> row -> TableFilter.matchesKeyword(row, gradeSearch.getText(), "course_name", "grade", "remarks")
+                        && TableFilter.matchesGradeStatus(row, "grade", gradeStatus.getValue())
         );
-        Runnable refreshGradesTab = () -> async(ActionType.VIEW_GRADES, Map.of(), v -> setRows(gt, v), this::error);
-        Runnable refreshMy = () -> async(ActionType.VIEW_GRADES, Map.of(), v -> {
-            setRows(mt, v);
-            setRows(gt, v);
+
+        Runnable applyGradeFilter = () -> updateFilter(gradeFiltered, gradeTable, gradeMaster, gradeCount, "results",
+                row -> TableFilter.matchesKeyword(row, gradeSearch.getText(), "course_name", "grade", "remarks")
+                        && TableFilter.matchesGradeStatus(row, "grade", gradeStatus.getValue()));
+
+        gradeSearch.textProperty().addListener((o, a, b) -> applyGradeFilter.run());
+        gradeStatus.setOnAction(e -> applyGradeFilter.run());
+        gradeClear.setOnAction(e -> {
+            gradeSearch.clear();
+            gradeStatus.setValue(TableFilter.ALL);
+            applyGradeFilter.run();
+        });
+
+        gv.getChildren().addAll(filterBar(gradeSearch, gradeStatus, gradeClear), actionRow(gradeCount, refreshGrades), gradeTable);
+        gradesTab.setContent(gv);
+
+        // --- Data Loaders ---
+        Runnable loadCatalog = () -> async(ActionType.GET_COURSES, Map.of(), v -> {
+            List<Map<String, Object>> rows = castList(v);
+            catalogMaster.setAll(rows);
+            refreshOptions(catDept, TableFilter.distinctOptions(rows, "department", false));
+            refreshOptions(catInstructor, TableFilter.distinctOptions(rows, "instructor_name", true));
+            applyCatFilter.run();
         }, this::error);
 
-        find.setOnAction(e -> load.run());
-        search.setOnAction(e -> load.run());
-        deptFilter.setOnAction(e -> load.run());
-        refresh.setOnAction(e -> refreshMy.run());
-        refreshGrades.setOnAction(e -> refreshGradesTab.run());
+        Runnable loadMyAndGrades = () -> async(ActionType.VIEW_GRADES, Map.of(), v -> {
+            List<Map<String, Object>> rows = castList(v);
+            myMaster.setAll(rows);
+            gradeMaster.setAll(rows);
+            applyMyFilter.run();
+            applyGradeFilter.run();
+        }, this::error);
 
-        register.setOnAction(e -> {
-            var row = table.getSelectionModel().getSelectedItem();
+        catRefresh.setOnAction(e -> loadCatalog.run());
+        myRefresh.setOnAction(e -> loadMyAndGrades.run());
+        refreshGrades.setOnAction(e -> loadMyAndGrades.run());
+
+        registerBtn.setOnAction(e -> {
+            var row = catalogTable.getSelectionModel().getSelectedItem();
             if (row == null) {
                 info("Choose a course first.");
                 return;
             }
             async(ActionType.REGISTER_COURSE, Map.of("courseId", num(row, "course_id")), v -> {
                 info("Registration confirmed.");
-                load.run();
-                refreshMy.run();
+                loadCatalog.run();
+                loadMyAndGrades.run();
             }, this::error);
         });
 
-        drop.setOnAction(e -> {
-            var row = mt.getSelectionModel().getSelectedItem();
+        dropBtn.setOnAction(e -> {
+            var row = myTable.getSelectionModel().getSelectedItem();
             if (row == null) {
                 info("Choose a course first.");
                 return;
@@ -327,25 +482,40 @@ public class ClientApp extends Application {
                     Map.of("courseId", num(row, "course_id")),
                     v -> {
                         info("Course dropped.");
-                        refreshMy.run();
-                        load.run();
+                        loadMyAndGrades.run();
+                        loadCatalog.run();
                     },
                     this::error
             ));
         });
 
-        load.run();
-        refreshMy.run();
+        loadCatalog.run();
+        loadMyAndGrades.run();
 
+        // --- Profile ---
         VBox pv = page("Personal profile", "Keep your contact and study details current.");
+        VBox profileCard = new VBox(12);
+        profileCard.getStyleClass().add("filter-bar");
+        profileCard.setPadding(new Insets(20));
+        profileCard.setMaxWidth(480);
+
         TextField full = field("Full name");
         TextField email = field("Email address");
         TextField dept = field("Department");
         TextField year = field("Academic year");
         Label username = new Label("@" + str(user, "username"));
-        Button save = button("Save profile", true);
-        pv.getChildren().addAll(username, full, email, dept, year, save);
-        profile.setContent(pv);
+        username.getStyleClass().add("eyebrow");
+        Button save = button("Save profile", "primary-button", null);
+        profileCard.getChildren().addAll(
+                username,
+                new Label("Full name"), full,
+                new Label("Email address"), email,
+                new Label("Department"), dept,
+                new Label("Academic year"), year,
+                save
+        );
+        pv.getChildren().add(profileCard);
+        profileTab.setContent(pv);
 
         async(ActionType.GET_PROFILE, Map.of(), v -> {
             Map<String, Object> m = cast(v);
@@ -374,30 +544,62 @@ public class ClientApp extends Application {
             }
         });
 
-        tabs.getTabs().addAll(courses, mine, grades, profile);
+        tabs.getTabs().addAll(coursesTab, myCoursesTab, gradesTab, profileTab);
     }
 
     private void instructorTabs() {
-        Tab assigned = tab("Assigned courses");
-        Tab classes = tab("Class list & grades");
+        Tab assignedTab = tab("Assigned courses");
+        Tab classesTab = tab("Class list & grades");
 
-        VBox av = page("Your teaching", "Courses and enrollment at a glance.");
-        TableView<Map<String, Object>> ct = table(
-                new String[]{"course_name", "description", "capacity", "enrolled_count", "department"},
-                new String[]{"Course", "Description", "Capacity", "Enrolled", "Department"}
+        // --- Assigned Courses ---
+        VBox av = page("Your teaching", "Search your assigned courses and review enrollment capacity.");
+        TextField assignSearch = searchField("Search course, description, schedule, or department");
+        ComboBox<String> assignAvail = filterBox("Availability", List.of(TableFilter.ALL, TableFilter.AVAILABLE_ONLY, TableFilter.FULL_ONLY));
+        Button assignClear = button("Clear", "quiet-button", UiIcons.clear("#2d5547"));
+        Button refreshAssigned = button("Refresh", "quiet-button", UiIcons.refresh("#2d5547"));
+        Button openRosterBtn = button("View class list", "primary-button", UiIcons.users("#ffffff"));
+        Label assignCount = resultCountLabel();
+
+        TableView<Map<String, Object>> assignedTable = table(
+                new String[]{"course_name", "description", "schedule", "capacity", "enrolled_count", "department"},
+                new String[]{"Course", "Description", "Schedule", "Capacity", "Enrolled", "Department"}
         );
-        Button refresh = button("Refresh", false);
-        Button open = button("View class list", true);
-        av.getChildren().addAll(new HBox(10, refresh, open), ct);
-        assigned.setContent(av);
+        ObservableList<Map<String, Object>> assignedMaster = FXCollections.observableArrayList();
+        FilteredList<Map<String, Object>> assignedFiltered = bindFilterable(
+                assignedTable,
+                assignedMaster,
+                assignCount,
+                "assigned courses",
+                () -> row -> TableFilter.matchesKeyword(row, assignSearch.getText(),
+                        "course_name", "description", "schedule", "department")
+                        && TableFilter.matchesAvailability(row, "seats_available", "capacity", "enrolled_count", assignAvail.getValue())
+        );
 
-        Runnable load = () -> async(ActionType.GET_ASSIGNED_COURSES, Map.of(), v -> setRows(ct, v), this::error);
-        refresh.setOnAction(e -> load.run());
-        load.run();
+        Runnable applyAssignFilter = () -> updateFilter(assignedFiltered, assignedTable, assignedMaster, assignCount, "assigned courses",
+                row -> TableFilter.matchesKeyword(row, assignSearch.getText(),
+                        "course_name", "description", "schedule", "department")
+                        && TableFilter.matchesAvailability(row, "seats_available", "capacity", "enrolled_count", assignAvail.getValue()));
 
-        VBox cv = page("Class list", "Select a course to review students and record results.");
+        assignSearch.textProperty().addListener((o, a, b) -> applyAssignFilter.run());
+        assignAvail.setOnAction(e -> applyAssignFilter.run());
+        assignClear.setOnAction(e -> {
+            assignSearch.clear();
+            assignAvail.setValue(TableFilter.ALL);
+            applyAssignFilter.run();
+        });
+
+        av.getChildren().addAll(
+                filterBar(assignSearch, assignAvail, assignClear),
+                actionRow(assignCount, refreshAssigned, openRosterBtn),
+                assignedTable
+        );
+        assignedTab.setContent(av);
+
+        // --- Class List & Grades ---
+        VBox cv = page("Class list & grades", "Filter enrolled students and record grades or remarks.");
         ComboBox<Map<String, Object>> picker = new ComboBox<>();
         picker.setPromptText("Select assigned course");
+        picker.setPrefWidth(260);
         picker.setCellFactory(x -> new ListCell<>() {
             @Override
             protected void updateItem(Map<String, Object> m, boolean empty) {
@@ -413,44 +615,109 @@ public class ClientApp extends Application {
             }
         });
 
-        TableView<Map<String, Object>> roster = table(
+        TextField rosterSearch = searchField("Search student name, email, department, or year");
+        ComboBox<String> rosterDept = filterBox("Department", List.of(TableFilter.ALL));
+        ComboBox<String> rosterGradeStatus = filterBox("Grade status", List.of(TableFilter.ALL, TableFilter.GRADED_ONLY, TableFilter.PENDING_ONLY));
+        Button rosterClear = button("Clear", "quiet-button", UiIcons.clear("#2d5547"));
+        Label rosterCount = resultCountLabel();
+
+        TableView<Map<String, Object>> rosterTable = table(
                 new String[]{"full_name", "email", "department", "academic_year", "grade", "remarks", "enrollment_id"},
                 new String[]{"Student", "Email", "Department", "Year", "Grade", "Remarks", "Enrollment"}
         );
-        TextField grade = field("Grade (e.g. A, B+)");
-        TextField remarks = field("Remarks");
-        Button save = button("Save grade", true);
-        cv.getChildren().addAll(picker, roster, new HBox(10, grade, remarks, save));
-        classes.setContent(cv);
+        ObservableList<Map<String, Object>> rosterMaster = FXCollections.observableArrayList();
+        FilteredList<Map<String, Object>> rosterFiltered = bindFilterable(
+                rosterTable,
+                rosterMaster,
+                rosterCount,
+                "students",
+                () -> row -> TableFilter.matchesKeyword(row, rosterSearch.getText(),
+                        "full_name", "email", "department", "academic_year", "grade", "remarks")
+                        && TableFilter.matchesExactOrAll(row, "department", rosterDept.getValue())
+                        && TableFilter.matchesGradeStatus(row, "grade", rosterGradeStatus.getValue())
+        );
 
-        loadCourses(picker);
+        Runnable applyRosterFilter = () -> updateFilter(rosterFiltered, rosterTable, rosterMaster, rosterCount, "students",
+                row -> TableFilter.matchesKeyword(row, rosterSearch.getText(),
+                        "full_name", "email", "department", "academic_year", "grade", "remarks")
+                        && TableFilter.matchesExactOrAll(row, "department", rosterDept.getValue())
+                        && TableFilter.matchesGradeStatus(row, "grade", rosterGradeStatus.getValue()));
 
-        open.setOnAction(e -> {
-            var selected = ct.getSelectionModel().getSelectedItem();
+        rosterSearch.textProperty().addListener((o, a, b) -> applyRosterFilter.run());
+        rosterDept.setOnAction(e -> applyRosterFilter.run());
+        rosterGradeStatus.setOnAction(e -> applyRosterFilter.run());
+        rosterClear.setOnAction(e -> {
+            rosterSearch.clear();
+            rosterDept.setValue(TableFilter.ALL);
+            rosterGradeStatus.setValue(TableFilter.ALL);
+            applyRosterFilter.run();
+        });
+
+        TextField gradeField = field("Grade (e.g. A, B+)");
+        gradeField.setPrefWidth(160);
+        TextField remarksField = field("Remarks");
+        HBox.setHgrow(remarksField, Priority.ALWAYS);
+        Button saveGradeBtn = button("Save grade", "primary-button", UiIcons.grades("#ffffff"));
+        HBox gradeBar = new HBox(10, gradeField, remarksField, saveGradeBtn);
+        gradeBar.setAlignment(Pos.CENTER_LEFT);
+        gradeBar.getStyleClass().add("filter-bar");
+
+        cv.getChildren().addAll(
+                filterBar(picker, rosterSearch, rosterDept, rosterGradeStatus, rosterClear),
+                actionRow(rosterCount),
+                rosterTable,
+                gradeBar
+        );
+        classesTab.setContent(cv);
+
+        Runnable loadAssigned = () -> async(ActionType.GET_ASSIGNED_COURSES, Map.of(), v -> {
+            List<Map<String, Object>> rows = castList(v);
+            assignedMaster.setAll(rows);
+            picker.setItems(FXCollections.observableArrayList(rows));
+            applyAssignFilter.run();
+        }, this::error);
+
+        Runnable loadRoster = () -> {
+            if (picker.getValue() == null) {
+                return;
+            }
+            async(ActionType.GET_CLASS_LIST, Map.of("courseId", num(picker.getValue(), "course_id")), v -> {
+                List<Map<String, Object>> rows = castList(v);
+                rosterMaster.setAll(rows);
+                refreshOptions(rosterDept, TableFilter.distinctOptions(rows, "department", false));
+                applyRosterFilter.run();
+            }, this::error);
+        };
+
+        refreshAssigned.setOnAction(e -> loadAssigned.run());
+        loadAssigned.run();
+
+        openRosterBtn.setOnAction(e -> {
+            var selected = assignedTable.getSelectionModel().getSelectedItem();
             if (selected == null) {
                 info("Select an assigned course first.");
                 return;
             }
             picker.setValue(selected);
-            showRoster(picker, roster);
-            tabs.getSelectionModel().select(classes);
+            loadRoster.run();
+            tabs.getSelectionModel().select(classesTab);
         });
 
-        picker.setOnAction(e -> showRoster(picker, roster));
-        roster.getSelectionModel().selectedItemProperty().addListener((obs, oldRow, newRow) -> {
+        picker.setOnAction(e -> loadRoster.run());
+        rosterTable.getSelectionModel().selectedItemProperty().addListener((obs, oldRow, newRow) -> {
             if (newRow != null) {
-                grade.setText(str(newRow, "grade"));
-                remarks.setText(str(newRow, "remarks"));
+                gradeField.setText(str(newRow, "grade"));
+                remarksField.setText(str(newRow, "remarks"));
             }
         });
 
-        save.setOnAction(e -> {
-            var row = roster.getSelectionModel().getSelectedItem();
+        saveGradeBtn.setOnAction(e -> {
+            var row = rosterTable.getSelectionModel().getSelectedItem();
             if (row == null) {
                 error("Select a student row first.");
                 return;
             }
-            if (grade.getText().isBlank() || grade.getText().length() > 5) {
+            if (gradeField.getText().isBlank() || gradeField.getText().length() > 5) {
                 error("Enter a grade of up to five characters.");
                 return;
             }
@@ -458,70 +725,96 @@ public class ClientApp extends Application {
                     ActionType.UPDATE_GRADE,
                     Map.of(
                             "enrollmentId", num(row, "enrollment_id"),
-                            "grade", grade.getText().trim(),
-                            "remarks", remarks.getText().trim()
+                            "grade", gradeField.getText().trim(),
+                            "remarks", remarksField.getText().trim()
                     ),
                     v -> {
                         info("Grade saved.");
-                        showRoster(picker, roster);
+                        loadRoster.run();
                     },
                     this::error
             );
         });
 
-        tabs.getTabs().addAll(assigned, classes);
-    }
-
-    private void loadCourses(ComboBox<Map<String, Object>> picker) {
-        async(
-                ActionType.GET_ASSIGNED_COURSES,
-                Map.of(),
-                v -> picker.setItems(FXCollections.observableArrayList(castList(v))),
-                this::error
-        );
-    }
-
-    private void showRoster(ComboBox<Map<String, Object>> picker, TableView<Map<String, Object>> roster) {
-        if (picker.getValue() != null) {
-            async(
-                    ActionType.GET_CLASS_LIST,
-                    Map.of("courseId", num(picker.getValue(), "course_id")),
-                    v -> setRows(roster, v),
-                    this::error
-            );
-        }
+        tabs.getTabs().addAll(assignedTab, classesTab);
     }
 
     private void adminTabs() {
-        Tab users = tab("People");
-        Tab courses = tab("Courses");
-        Tab reports = tab("Reports");
+        Tab usersTab = tab("People");
+        Tab coursesTab = tab("Courses");
+        Tab reportsTab = tab("Reports");
 
-        VBox uv = page("People", "Manage student and instructor accounts.");
-        TableView<Map<String, Object>> ut = table(
+        // --- People ---
+        VBox uv = page("People", "Search and manage student and instructor accounts.");
+        TextField userSearch = searchField("Search name, username, email, department, or year");
+        ComboBox<String> userRole = filterBox("Role", List.of(TableFilter.ALL, "STUDENT", "INSTRUCTOR"));
+        ComboBox<String> userDept = filterBox("Department", List.of(TableFilter.ALL));
+        Button userClear = button("Clear", "quiet-button", UiIcons.clear("#2d5547"));
+        Button addUserBtn = button("Add account", "primary-button", UiIcons.plus("#ffffff"));
+        Button editUserBtn = button("Edit selected", "quiet-button", UiIcons.edit("#2d5547"));
+        Button delUserBtn = button("Delete selected", "danger-button", UiIcons.trash("#8f352f"));
+        Button refreshUsersBtn = button("Refresh", "quiet-button", UiIcons.refresh("#2d5547"));
+        Label userCount = resultCountLabel();
+
+        TableView<Map<String, Object>> userTable = table(
                 new String[]{"user_id", "full_name", "username", "email", "role", "department", "academic_year"},
                 new String[]{"ID", "Full name", "Username", "Email", "Role", "Department", "Year"}
         );
-        Button add = button("Add account", true);
-        Button edit = button("Edit selected", false);
-        Button del = button("Delete selected", false);
-        Button ur = button("Refresh", false);
-        uv.getChildren().addAll(new HBox(10, add, edit, del, ur), ut);
-        users.setContent(uv);
+        ObservableList<Map<String, Object>> userMaster = FXCollections.observableArrayList();
+        FilteredList<Map<String, Object>> userFiltered = bindFilterable(
+                userTable,
+                userMaster,
+                userCount,
+                "accounts",
+                () -> row -> TableFilter.matchesKeyword(row, userSearch.getText(),
+                        "full_name", "username", "email", "department", "academic_year")
+                        && TableFilter.matchesExactOrAll(row, "role", userRole.getValue())
+                        && TableFilter.matchesExactOrAll(row, "department", userDept.getValue())
+        );
 
-        refreshUsers(ut);
-        ur.setOnAction(e -> refreshUsers(ut));
-        add.setOnAction(e -> userDialog(null, () -> refreshUsers(ut)));
-        edit.setOnAction(e -> {
-            var row = ut.getSelectionModel().getSelectedItem();
+        Runnable applyUserFilter = () -> updateFilter(userFiltered, userTable, userMaster, userCount, "accounts",
+                row -> TableFilter.matchesKeyword(row, userSearch.getText(),
+                        "full_name", "username", "email", "department", "academic_year")
+                        && TableFilter.matchesExactOrAll(row, "role", userRole.getValue())
+                        && TableFilter.matchesExactOrAll(row, "department", userDept.getValue()));
+
+        userSearch.textProperty().addListener((o, a, b) -> applyUserFilter.run());
+        userRole.setOnAction(e -> applyUserFilter.run());
+        userDept.setOnAction(e -> applyUserFilter.run());
+        userClear.setOnAction(e -> {
+            userSearch.clear();
+            userRole.setValue(TableFilter.ALL);
+            userDept.setValue(TableFilter.ALL);
+            applyUserFilter.run();
+        });
+
+        Runnable loadUsers = () -> async(ActionType.MANAGE_USER, Map.of("operation", "LIST_USERS"), v -> {
+            List<Map<String, Object>> rows = castList(v);
+            userMaster.setAll(rows);
+            refreshOptions(userDept, TableFilter.distinctOptions(rows, "department", false));
+            applyUserFilter.run();
+        }, this::error);
+
+        uv.getChildren().addAll(
+                filterBar(userSearch, userRole, userDept, userClear),
+                actionRow(userCount, refreshUsersBtn, addUserBtn, editUserBtn, delUserBtn),
+                userTable
+        );
+        usersTab.setContent(uv);
+
+        loadUsers.run();
+        refreshUsersBtn.setOnAction(e -> loadUsers.run());
+        addUserBtn.setOnAction(e -> userDialog(null, loadUsers));
+        editUserBtn.setOnAction(e -> {
+            var row = userTable.getSelectionModel().getSelectedItem();
             if (row == null) {
                 info("Select an account first.");
                 return;
             }
-            userDialog(row, () -> refreshUsers(ut));
+            userDialog(row, loadUsers);
         });
-        del.setOnAction(e -> {
-            var row = ut.getSelectionModel().getSelectedItem();
+        delUserBtn.setOnAction(e -> {
+            var row = userTable.getSelectionModel().getSelectedItem();
             if (row == null) {
                 info("Select an account first.");
                 return;
@@ -530,39 +823,90 @@ public class ClientApp extends Application {
                     ActionType.MANAGE_USER,
                     Map.of("operation", "DELETE", "userId", num(row, "user_id"), "role", str(row, "role")),
                     v -> {
-                        refreshUsers(ut);
+                        loadUsers.run();
                         info("Account deleted.");
                     },
                     this::error
             ));
         });
 
-        VBox cv = page("Course catalog", "Set capacity, schedule, and instructor assignments.");
-        TableView<Map<String, Object>> ct = table(
+        // --- Courses ---
+        VBox cv = page("Course catalog", "Filter courses and manage capacity, schedule, and instructor assignments.");
+        TextField courseSearch = searchField("Search course, description, schedule, instructor, or department");
+        ComboBox<String> courseDept = filterBox("Department", List.of(TableFilter.ALL));
+        ComboBox<String> courseInstructor = filterBox("Instructor", List.of(TableFilter.ALL));
+        ComboBox<String> courseAvail = filterBox("Availability", List.of(TableFilter.ALL, TableFilter.AVAILABLE_ONLY, TableFilter.FULL_ONLY));
+        Button courseClear = button("Clear", "quiet-button", UiIcons.clear("#2d5547"));
+        Button addCourseBtn = button("Add course", "primary-button", UiIcons.plus("#ffffff"));
+        Button editCourseBtn = button("Edit selected", "quiet-button", UiIcons.edit("#2d5547"));
+        Button delCourseBtn = button("Delete selected", "danger-button", UiIcons.trash("#8f352f"));
+        Button refreshCoursesBtn = button("Refresh", "quiet-button", UiIcons.refresh("#2d5547"));
+        Label courseCount = resultCountLabel();
+
+        TableView<Map<String, Object>> courseTable = table(
                 new String[]{"course_id", "course_name", "description", "schedule", "capacity", "enrolled_count", "instructor_name"},
                 new String[]{"ID", "Course", "Description", "Schedule", "Capacity", "Enrolled", "Instructor"}
         );
-        Button ca = button("Add course", true);
-        Button ce = button("Edit selected", false);
-        Button cd = button("Delete selected", false);
-        Button cr = button("Refresh", false);
-        cv.getChildren().addAll(new HBox(10, ca, ce, cd, cr), ct);
-        courses.setContent(cv);
+        ObservableList<Map<String, Object>> courseMaster = FXCollections.observableArrayList();
+        FilteredList<Map<String, Object>> courseFiltered = bindFilterable(
+                courseTable,
+                courseMaster,
+                courseCount,
+                "courses",
+                () -> row -> TableFilter.matchesKeyword(row, courseSearch.getText(),
+                        "course_name", "description", "schedule", "instructor_name", "department")
+                        && TableFilter.matchesExactOrAll(row, "department", courseDept.getValue())
+                        && TableFilter.matchesExactOrAll(row, "instructor_name", courseInstructor.getValue())
+                        && TableFilter.matchesAvailability(row, "seats_available", "capacity", "enrolled_count", courseAvail.getValue())
+        );
 
-        Runnable refreshC = () -> async(ActionType.GET_COURSES, Map.of(), v -> setRows(ct, v), this::error);
-        refreshC.run();
-        cr.setOnAction(e -> refreshC.run());
-        ca.setOnAction(e -> courseDialog(null, refreshC));
-        ce.setOnAction(e -> {
-            var row = ct.getSelectionModel().getSelectedItem();
+        Runnable applyCourseFilter = () -> updateFilter(courseFiltered, courseTable, courseMaster, courseCount, "courses",
+                row -> TableFilter.matchesKeyword(row, courseSearch.getText(),
+                        "course_name", "description", "schedule", "instructor_name", "department")
+                        && TableFilter.matchesExactOrAll(row, "department", courseDept.getValue())
+                        && TableFilter.matchesExactOrAll(row, "instructor_name", courseInstructor.getValue())
+                        && TableFilter.matchesAvailability(row, "seats_available", "capacity", "enrolled_count", courseAvail.getValue()));
+
+        courseSearch.textProperty().addListener((o, a, b) -> applyCourseFilter.run());
+        courseDept.setOnAction(e -> applyCourseFilter.run());
+        courseInstructor.setOnAction(e -> applyCourseFilter.run());
+        courseAvail.setOnAction(e -> applyCourseFilter.run());
+        courseClear.setOnAction(e -> {
+            courseSearch.clear();
+            courseDept.setValue(TableFilter.ALL);
+            courseInstructor.setValue(TableFilter.ALL);
+            courseAvail.setValue(TableFilter.ALL);
+            applyCourseFilter.run();
+        });
+
+        Runnable loadCourses = () -> async(ActionType.GET_COURSES, Map.of(), v -> {
+            List<Map<String, Object>> rows = castList(v);
+            courseMaster.setAll(rows);
+            refreshOptions(courseDept, TableFilter.distinctOptions(rows, "department", false));
+            refreshOptions(courseInstructor, TableFilter.distinctOptions(rows, "instructor_name", true));
+            applyCourseFilter.run();
+        }, this::error);
+
+        cv.getChildren().addAll(
+                filterBar(courseSearch, courseDept, courseInstructor, courseAvail, courseClear),
+                actionRow(courseCount, refreshCoursesBtn, addCourseBtn, editCourseBtn, delCourseBtn),
+                courseTable
+        );
+        coursesTab.setContent(cv);
+
+        loadCourses.run();
+        refreshCoursesBtn.setOnAction(e -> loadCourses.run());
+        addCourseBtn.setOnAction(e -> courseDialog(null, loadCourses));
+        editCourseBtn.setOnAction(e -> {
+            var row = courseTable.getSelectionModel().getSelectedItem();
             if (row == null) {
                 info("Select a course first.");
                 return;
             }
-            courseDialog(row, refreshC);
+            courseDialog(row, loadCourses);
         });
-        cd.setOnAction(e -> {
-            var row = ct.getSelectionModel().getSelectedItem();
+        delCourseBtn.setOnAction(e -> {
+            var row = courseTable.getSelectionModel().getSelectedItem();
             if (row == null) {
                 info("Select a course first.");
                 return;
@@ -571,41 +915,122 @@ public class ClientApp extends Application {
                     ActionType.DELETE_COURSE,
                     Map.of("courseId", num(row, "course_id")),
                     v -> {
-                        refreshC.run();
+                        loadCourses.run();
                         info("Course deleted.");
                     },
                     this::error
             ));
         });
 
+        // --- Reports ---
         VBox rv = page("University overview", "A live summary of enrollment and available seats.");
         VBox cards = new VBox(12);
-        TableView<Map<String, Object>> rt = table(
+        TextField reportSearch = searchField("Filter report by course name");
+        ComboBox<String> reportAvail = filterBox("Availability", List.of(TableFilter.ALL, TableFilter.AVAILABLE_ONLY, TableFilter.FULL_ONLY));
+        Button reportClear = button("Clear", "quiet-button", UiIcons.clear("#2d5547"));
+        Button reportRefresh = button("Refresh report", "primary-button", UiIcons.refresh("#ffffff"));
+        Label reportCount = resultCountLabel();
+
+        TableView<Map<String, Object>> reportTable = table(
                 new String[]{"course_name", "capacity", "enrolled_count", "available_seats"},
                 new String[]{"Course", "Capacity", "Enrolled", "Seats available"}
         );
-        Button report = button("Refresh report", true);
-        rv.getChildren().addAll(cards, report, rt);
-        reports.setContent(rv);
+        ObservableList<Map<String, Object>> reportMaster = FXCollections.observableArrayList();
+        FilteredList<Map<String, Object>> reportFiltered = bindFilterable(
+                reportTable,
+                reportMaster,
+                reportCount,
+                "courses",
+                () -> row -> TableFilter.matchesKeyword(row, reportSearch.getText(), "course_name")
+                        && TableFilter.matchesAvailability(row, "available_seats", "capacity", "enrolled_count", reportAvail.getValue())
+        );
 
-        Runnable reload = () -> async(ActionType.GET_REPORTS, Map.of(), v -> {
+        Runnable applyReportFilter = () -> updateFilter(reportFiltered, reportTable, reportMaster, reportCount, "courses",
+                row -> TableFilter.matchesKeyword(row, reportSearch.getText(), "course_name")
+                        && TableFilter.matchesAvailability(row, "available_seats", "capacity", "enrolled_count", reportAvail.getValue()));
+
+        reportSearch.textProperty().addListener((o, a, b) -> applyReportFilter.run());
+        reportAvail.setOnAction(e -> applyReportFilter.run());
+        reportClear.setOnAction(e -> {
+            reportSearch.clear();
+            reportAvail.setValue(TableFilter.ALL);
+            applyReportFilter.run();
+        });
+
+        rv.getChildren().addAll(
+                cards,
+                filterBar(reportSearch, reportAvail, reportClear),
+                actionRow(reportCount, reportRefresh),
+                reportTable
+        );
+        reportsTab.setContent(rv);
+
+        Runnable loadReports = () -> async(ActionType.GET_REPORTS, Map.of(), v -> {
             Map<String, Object> m = cast(v);
             cards.getChildren().setAll(metricRow("Students", str(m, "students"), "Active enrollments", str(m, "activeEnrollments")));
-            setRows(rt, castList(m.get("courses")));
+            reportMaster.setAll(castList(m.get("courses")));
+            applyReportFilter.run();
         }, this::error);
-        report.setOnAction(e -> reload.run());
-        reload.run();
+        reportRefresh.setOnAction(e -> loadReports.run());
+        loadReports.run();
 
-        tabs.getTabs().addAll(users, courses, reports);
+        tabs.getTabs().addAll(usersTab, coursesTab, reportsTab);
     }
 
-    private void refreshUsers(TableView<Map<String, Object>> t) {
-        async(ActionType.MANAGE_USER, Map.of("operation", "LIST_USERS"), v -> setRows(t, v), this::error);
+    private void changePasswordDialog() {
+        Dialog<ButtonType> d = new Dialog<>();
+        d.setTitle("Change password");
+        applyStylesheet(d.getDialogPane());
+        GridPane g = grid();
+        TextField usernameField = field("Username");
+        usernameField.setText(str(user, "username"));
+        usernameField.setEditable(false);
+        PasswordField newPasswordField = new PasswordField();
+        newPasswordField.setPromptText("New password (8–72 characters)");
+        newPasswordField.setMaxWidth(420);
+        Label feedback = new Label(" ");
+        feedback.getStyleClass().add("form-error");
+
+        g.addRow(0, new Label("Username"), usernameField);
+        g.addRow(1, new Label("New password"), newPasswordField);
+        g.add(feedback, 0, 2, 2, 1);
+        d.getDialogPane().setContent(g);
+
+        ButtonType submitType = new ButtonType("Change Password", ButtonBar.ButtonData.OK_DONE);
+        d.getDialogPane().getButtonTypes().addAll(submitType, ButtonType.CANCEL);
+        Button submitBtn = (Button) d.getDialogPane().lookupButton(submitType);
+        submitBtn.getStyleClass().add("primary-button");
+        submitBtn.addEventFilter(javafx.event.ActionEvent.ACTION, event -> {
+            event.consume();
+            String newPw = newPasswordField.getText();
+            if (newPw == null || newPw.length() < 8) {
+                feedback.setText("Password must be at least 8 characters.");
+                return;
+            }
+            submitBtn.setDisable(true);
+            feedback.setText("Updating password...");
+            async(
+                    ActionType.CHANGE_PASSWORD,
+                    Map.of("username", usernameField.getText(), "newPassword", newPw),
+                    v -> {
+                        d.setResult(ButtonType.CANCEL);
+                        d.close();
+                        Platform.runLater(() -> info("Password updated. Use your new password on your next sign-in."));
+                    },
+                    err -> {
+                        submitBtn.setDisable(false);
+                        feedback.setText(err);
+                    }
+            );
+        });
+
+        d.showAndWait();
     }
 
     private void userDialog(Map<String, Object> row, Runnable done) {
         Dialog<ButtonType> d = new Dialog<>();
         d.setTitle(row == null ? "Add account" : "Edit account");
+        applyStylesheet(d.getDialogPane());
         GridPane g = grid();
         TextField name = field("Full name");
         TextField username = field("Username");
@@ -683,6 +1108,7 @@ public class ClientApp extends Application {
     private void courseDialog(Map<String, Object> row, Runnable done) {
         Dialog<ButtonType> d = new Dialog<>();
         d.setTitle(row == null ? "Add course" : "Edit course");
+        applyStylesheet(d.getDialogPane());
         GridPane g = grid();
         TextField name = field("Course name");
         TextField desc = field("Description");
@@ -756,6 +1182,60 @@ public class ClientApp extends Application {
         });
     }
 
+    private FilteredList<Map<String, Object>> bindFilterable(
+            TableView<Map<String, Object>> table,
+            ObservableList<Map<String, Object>> master,
+            Label countLabel,
+            String noun,
+            Supplier<Predicate<Map<String, Object>>> predicateSupplier
+    ) {
+        FilteredList<Map<String, Object>> filtered = new FilteredList<>(master, predicateSupplier.get());
+        SortedList<Map<String, Object>> sorted = new SortedList<>(filtered);
+        sorted.comparatorProperty().bind(table.comparatorProperty());
+        table.setItems(sorted);
+        updateCountAndPlaceholder(filtered, master, table, countLabel, noun);
+        return filtered;
+    }
+
+    private void updateFilter(
+            FilteredList<Map<String, Object>> filtered,
+            TableView<Map<String, Object>> table,
+            ObservableList<Map<String, Object>> master,
+            Label countLabel,
+            String noun,
+            Predicate<Map<String, Object>> predicate
+    ) {
+        filtered.setPredicate(predicate);
+        updateCountAndPlaceholder(filtered, master, table, countLabel, noun);
+    }
+
+    private void updateCountAndPlaceholder(
+            FilteredList<Map<String, Object>> filtered,
+            ObservableList<Map<String, Object>> master,
+            TableView<Map<String, Object>> table,
+            Label countLabel,
+            String noun
+    ) {
+        int shown = filtered.size();
+        int total = master.size();
+        countLabel.setText("Showing " + shown + " of " + total + " " + noun);
+        if (total == 0) {
+            table.setPlaceholder(new Label("No " + noun + " available yet."));
+        } else if (shown == 0) {
+            table.setPlaceholder(new Label("No " + noun + " match your current search and filters."));
+        }
+    }
+
+    private static void refreshOptions(ComboBox<String> combo, List<String> options) {
+        String current = combo.getValue();
+        combo.setItems(FXCollections.observableArrayList(options));
+        if (current != null && options.contains(current)) {
+            combo.setValue(current);
+        } else {
+            combo.setValue(TableFilter.ALL);
+        }
+    }
+
     private void async(ActionType a, Map<String, Object> p, Consumer<Object> success, Consumer<String> fail) {
         Task<Object> t = new Task<>() {
             @Override
@@ -773,11 +1253,18 @@ public class ClientApp extends Application {
 
     private Scene scene(Parent root) {
         Scene s = new Scene(root);
-        var css = getClass().getResource("/com/university/client/view/styles.css");
+        var css = getClass().getResource(STYLESHEET);
         if (css != null) {
             s.getStylesheets().add(css.toExternalForm());
         }
         return s;
+    }
+
+    private void applyStylesheet(DialogPane pane) {
+        var css = getClass().getResource(STYLESHEET);
+        if (css != null) {
+            pane.getStylesheets().add(css.toExternalForm());
+        }
     }
 
     private Tab tab(String name) {
@@ -785,15 +1272,56 @@ public class ClientApp extends Application {
     }
 
     private VBox page(String title, String subtitle) {
-        VBox v = new VBox(16);
-        v.setPadding(new Insets(12, 4, 10, 4));
+        VBox v = new VBox(12);
+        v.setPadding(new Insets(8, 2, 6, 2));
         Label h = new Label(title);
         h.getStyleClass().add("page-title");
         Label sub = new Label(subtitle);
         sub.getStyleClass().add("muted");
-        VBox heading = new VBox(5, h, sub);
+        VBox heading = new VBox(4, h, sub);
         v.getChildren().add(heading);
         return v;
+    }
+
+    private HBox filterBar(Node... controls) {
+        HBox bar = new HBox(10);
+        bar.setAlignment(Pos.CENTER_LEFT);
+        bar.getStyleClass().add("filter-bar");
+        bar.getChildren().add(UiIcons.search("#6a7c71"));
+        bar.getChildren().addAll(controls);
+        return bar;
+    }
+
+    private HBox actionRow(Label countLabel, Node... buttons) {
+        Region spacer = new Region();
+        HBox.setHgrow(spacer, Priority.ALWAYS);
+        HBox row = new HBox(10);
+        row.setAlignment(Pos.CENTER_LEFT);
+        row.getChildren().add(countLabel);
+        row.getChildren().add(spacer);
+        row.getChildren().addAll(buttons);
+        return row;
+    }
+
+    private TextField searchField(String prompt) {
+        TextField f = new TextField();
+        f.setPromptText(prompt);
+        HBox.setHgrow(f, Priority.ALWAYS);
+        return f;
+    }
+
+    private ComboBox<String> filterBox(String prompt, List<String> items) {
+        ComboBox<String> box = new ComboBox<>(FXCollections.observableArrayList(items));
+        box.setPromptText(prompt);
+        box.setValue(items.get(0));
+        box.setMinWidth(140);
+        return box;
+    }
+
+    private Label resultCountLabel() {
+        Label l = new Label("Showing 0 of 0");
+        l.getStyleClass().add("result-count");
+        return l;
     }
 
     private TableView<Map<String, Object>> table(String[] keys, String[] names) {
@@ -808,18 +1336,21 @@ public class ClientApp extends Application {
                 @Override
                 protected void updateItem(Object val, boolean empty) {
                     super.updateItem(val, empty);
-                    setText(empty || val == null ? "" : val.toString());
+                    if (empty || val == null) {
+                        setText("");
+                        setTooltip(null);
+                    } else {
+                        String text = val.toString();
+                        setText(text);
+                        setTooltip(text.length() > 36 ? new Tooltip(text) : null);
+                    }
                 }
             });
-            c.setMinWidth(90);
+            c.setMinWidth(85);
             t.getColumns().add(c);
         }
         VBox.setVgrow(t, Priority.ALWAYS);
         return t;
-    }
-
-    private void setRows(TableView<Map<String, Object>> t, Object v) {
-        t.setItems(FXCollections.observableArrayList(castList(v)));
     }
 
     private VBox metricRow(String a, String av, String b, String bv) {
@@ -828,8 +1359,8 @@ public class ClientApp extends Application {
     }
 
     private VBox metric(String label, String number) {
-        VBox b = new VBox(7);
-        b.setPadding(new Insets(18));
+        VBox b = new VBox(6);
+        b.setPadding(new Insets(16));
         b.getStyleClass().add("metric-card");
         Label k = new Label(label.toUpperCase(Locale.ROOT));
         k.getStyleClass().add("eyebrow");
@@ -841,9 +1372,9 @@ public class ClientApp extends Application {
         return b;
     }
 
-    private Button button(String text, boolean primary) {
-        Button b = new Button(text);
-        b.getStyleClass().add(primary ? "primary-button" : "quiet-button");
+    private Button button(String text, String styleClass, Node icon) {
+        Button b = icon == null ? new Button(text) : new Button(text, icon);
+        b.getStyleClass().add(styleClass);
         return b;
     }
 
@@ -863,15 +1394,20 @@ public class ClientApp extends Application {
     }
 
     private void info(String s) {
-        new Alert(Alert.AlertType.INFORMATION, s, ButtonType.OK).showAndWait();
+        Alert a = new Alert(Alert.AlertType.INFORMATION, s, ButtonType.OK);
+        applyStylesheet(a.getDialogPane());
+        a.showAndWait();
     }
 
     private void error(String s) {
-        new Alert(Alert.AlertType.WARNING, s, ButtonType.OK).showAndWait();
+        Alert a = new Alert(Alert.AlertType.WARNING, s, ButtonType.OK);
+        applyStylesheet(a.getDialogPane());
+        a.showAndWait();
     }
 
     private void confirm(String message, Runnable action) {
         Alert a = new Alert(Alert.AlertType.CONFIRMATION, message, ButtonType.OK, ButtonType.CANCEL);
+        applyStylesheet(a.getDialogPane());
         a.showAndWait().filter(x -> x == ButtonType.OK).ifPresent(x -> action.run());
     }
 

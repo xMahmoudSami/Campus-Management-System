@@ -16,5 +16,6 @@ public enum ActionType {
     ADD_COURSE,
     UPDATE_COURSE,
     DELETE_COURSE,
-    GET_REPORTS
+    GET_REPORTS,
+    CHANGE_PASSWORD
 }

@@ -92,6 +92,37 @@ public class UserDAO {
         }
     }
 
+    public void updatePassword(int userId, String username, String newPassword) throws SQLException {
+        if (userId < 1 || username == null || username.isBlank()) {
+            throw new SQLException("Authenticated account identity is required");
+        }
+        if (newPassword == null || newPassword.length() < 8) {
+            throw new SQLException("Choose a password of at least eight characters");
+        }
+        try {
+            PasswordHasher.validateForHashing(newPassword);
+        } catch (IllegalArgumentException e) {
+            throw new SQLException(e.getMessage(), e);
+        }
+        String hashed = PasswordHasher.hash(newPassword);
+        try (Connection c = DatabaseConnection.open()) {
+            c.setAutoCommit(false);
+            try (PreparedStatement p = c.prepareStatement(
+                    "UPDATE Users SET password_hash = ? WHERE user_id = ? AND username = ?")) {
+                p.setString(1, hashed);
+                p.setInt(2, userId);
+                p.setString(3, username);
+                if (p.executeUpdate() != 1) {
+                    throw new SQLException("Account not found");
+                }
+                c.commit();
+            } catch (SQLException e) {
+                c.rollback();
+                throw e;
+            }
+        }
+    }
+
     public List<Map<String, Object>> users() throws SQLException {
         String q = "SELECT u.user_id, u.username, u.full_name, u.email, u.role, "
                 + "COALESCE(s.department, i.department) department, s.academic_year "

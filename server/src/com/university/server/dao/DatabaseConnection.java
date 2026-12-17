@@ -13,7 +13,7 @@ import java.util.Properties;
 /**
  * Provides JDBC connections to the MySQL university_db database.
  * Configuration precedence: environment variables (UNIVERSITY_DB_URL,
- * UNIVERSITY_DB_USER, UNIVERSITY_DB_PASSWORD) -> gitignored db.properties -> defaults.
+ * UNIVERSITY_DB_USER, UNIVERSITY_DB_PASSWORD) -> gitignored application.properties -> defaults.
  */
 public final class DatabaseConnection {
     private static final String DEFAULT_URL =
@@ -54,7 +54,7 @@ public final class DatabaseConnection {
 
     private static Properties loadPropertiesFile() {
         Properties props = new Properties();
-        for (Path candidate : List.of(Path.of("db.properties"), Path.of("server", "db.properties"))) {
+        for (Path candidate : List.of(Path.of("application.properties"), Path.of("server", "application.properties"))) {
             if (Files.isRegularFile(candidate)) {
                 try (InputStream in = Files.newInputStream(candidate)) {
                     props.load(in);

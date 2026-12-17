@@ -8,8 +8,16 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 public class AuthService {
-    private final UserDAO users = new UserDAO();
+    private final UserDAO users;
     private final Map<String, Map<String, Object>> sessions = new ConcurrentHashMap<>();
+
+    public AuthService() {
+        this(new UserDAO());
+    }
+
+    public AuthService(UserDAO users) {
+        this.users = users;
+    }
 
     public Map<String, Object> login(String username, String password) throws SQLException {
         Map<String, Object> user = users.authenticate(username, password);
@@ -29,5 +37,21 @@ public class AuthService {
         if (token != null) {
             sessions.remove(token);
         }
+    }
+
+    public void changePassword(Map<String, Object> sessionUser, String submittedUsername, String newPassword)
+            throws SQLException {
+        if (sessionUser == null) {
+            throw new SQLException("Session expired. Please sign in again.");
+        }
+        Object uidObj = sessionUser.get("user_id");
+        String sessionUsername = sessionUser.get("username") == null ? "" : sessionUser.get("username").toString();
+        if (!(uidObj instanceof Number uidNum) || sessionUsername.isBlank()) {
+            throw new SQLException("Invalid session state");
+        }
+        if (submittedUsername == null || !submittedUsername.trim().equals(sessionUsername)) {
+            throw new SQLException("Username does not match the signed-in account");
+        }
+        users.updatePassword(uidNum.intValue(), sessionUsername, newPassword);
     }
 }

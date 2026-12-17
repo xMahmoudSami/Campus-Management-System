@@ -4,8 +4,7 @@ out/
 bin/
 target/
 
-db.properties
-tls.properties
+application.properties
 certs/
 *.p12
 *.jks

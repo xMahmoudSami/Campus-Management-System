@@ -152,9 +152,9 @@ public final class TlsConfig {
     private static Properties loadPropertiesFile() {
         Properties props = new Properties();
         for (Path candidate : List.of(
-                Path.of("tls.properties"),
-                Path.of("server", "tls.properties"),
-                Path.of("client", "tls.properties"))) {
+                Path.of("application.properties"),
+                Path.of("server", "application.properties"),
+                Path.of("client", "application.properties"))) {
             if (Files.isRegularFile(candidate)) {
                 try (InputStream in = Files.newInputStream(candidate)) {
                     props.load(in);
